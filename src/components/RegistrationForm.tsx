@@ -1,25 +1,60 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
+import { Textarea } from "@/components/ui/textarea";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { supabase } from "@/integrations/supabase/client";
+import { rawSupabase, supabase } from "@/integrations/supabase/client";
 import { submitWithBackgroundSync } from "@/integrations/supabase/offlineSubmit";
 import { toast } from "sonner";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { QRCodeCanvas } from "qrcode.react";
-import { Download } from "lucide-react";
+import { BookUser, CheckCircle2, Download, FileUp, Plus, Trash2, Users, X } from "lucide-react";
 import { BIRTHDAY_MONTHS, buildBirthdayDateString, getDaysInBirthdayMonth } from "@/utils/birthday";
 import { formatMemberRegistrationError } from "@/utils/registration";
+import {
+  extractContactsFromPickerResult,
+  getNavigatorContacts,
+  mergeImportedContacts,
+  parseTextOrCsvContacts,
+  parseVCardContacts,
+  supportsNativeContactPicker,
+  validateImportedContacts,
+  type ImportedPhonebookContact,
+} from "@/utils/phonebookImport";
+
+interface BatchSubmitSummary {
+  count: number;
+  inviterName: string;
+  queued?: boolean;
+}
+
+function isMissingBatchRpcError(err: unknown): boolean {
+  if (!err || typeof err !== "object") return false;
+  const code = "code" in err ? String((err as { code?: unknown }).code ?? "") : "";
+  const message = "message" in err ? String((err as { message?: unknown }).message ?? "") : "";
+  return (
+    code === "PGRST202" ||
+    code === "42883" ||
+    /register_members_batch/i.test(message) && /could not find|does not exist/i.test(message)
+  );
+}
 
 const RegistrationForm = () => {
   const queryClient = useQueryClient();
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
   const { data: inviters = [] } = useQuery({
     queryKey: ["inviters"],
     queryFn: async () => {
       try {
         const { data } = await supabase.rpc("list_public_inviters" as any);
-        return ((data as any[]) || []).map((i) => ({ ...i, invite_count: 0, churches: { id: i.church_id, name: i.church_name } })) as any[];
+        return ((data as any[]) || []).map((i) => ({
+          ...i,
+          invite_count: 0,
+          churches: { id: i.church_id, name: i.church_name },
+        })) as any[];
       } catch {
         return [];
       }
@@ -27,19 +62,263 @@ const RegistrationForm = () => {
   });
 
   const [form, setForm] = useState({
-    fullName: "", email: "", phone: "", occupation: "",
-    location: "", birthMonth: "", birthDay: "", inviterId: "",
+    fullName: "",
+    email: "",
+    phone: "",
+    occupation: "",
+    location: "",
+    birthMonth: "",
+    birthDay: "",
+    inviterId: "",
   });
+  const [importedContacts, setImportedContacts] = useState<ImportedPhonebookContact[]>([]);
+  const [phonebookDialogOpen, setPhonebookDialogOpen] = useState(false);
+  const [pasteText, setPasteText] = useState("");
+  const [manualName, setManualName] = useState("");
+  const [manualPhone, setManualPhone] = useState("");
   const [loading, setLoading] = useState(false);
   const [registeredMember, setRegisteredMember] = useState<{ id: string; name: string; queued?: boolean } | null>(null);
+  const [batchResult, setBatchResult] = useState<BatchSubmitSummary | null>(null);
+
+  const isBatchMode = importedContacts.length > 0;
+  const hasNativePicker = supportsNativeContactPicker();
 
   const birthdayDays = Array.from(
     { length: getDaysInBirthdayMonth(form.birthMonth || "01") },
     (_, index) => String(index + 1).padStart(2, "0"),
   );
 
+  const applyMergedContacts = (incoming: Array<{ fullName: string; phone: string }>) => {
+    const merged = mergeImportedContacts(importedContacts, incoming);
+    if (merged.addedCount === 0 && merged.skippedDuplicates === 0) {
+      toast.error("No contacts with a valid name and phone number were found.");
+      return 0;
+    }
+    setImportedContacts(merged.contacts);
+    if (merged.addedCount > 0) {
+      const dupNote = merged.skippedDuplicates > 0 ? ` (${merged.skippedDuplicates} duplicates skipped)` : "";
+      toast.success(`Imported ${merged.addedCount} contact${merged.addedCount === 1 ? "" : "s"}${dupNote}.`);
+    } else if (merged.skippedDuplicates > 0) {
+      toast.info("All selected contacts are already in your import list.");
+    }
+    return merged.addedCount;
+  };
+
+  const handleOpenPhonebook = async () => {
+    const contactsApi = getNavigatorContacts();
+    if (contactsApi) {
+      try {
+        const picked = await contactsApi.select(["name", "tel"], { multiple: true });
+        if (!picked || picked.length === 0) {
+          return;
+        }
+        const extracted = extractContactsFromPickerResult(picked, importedContacts);
+        if (extracted.addedCount === 0 && extracted.skippedDuplicates === 0) {
+          toast.error("Selected contacts must include a phone number.");
+          return;
+        }
+        setImportedContacts(extracted.contacts);
+        if (extracted.addedCount > 0) {
+          toast.success(
+            `Imported ${extracted.addedCount} phonebook contact${extracted.addedCount === 1 ? "" : "s"} (Name & Phone only).`,
+          );
+        } else {
+          toast.info("Selected contacts were already imported.");
+        }
+        return;
+      } catch (err: unknown) {
+        const errName = err instanceof Error ? err.name : "";
+        if (errName === "AbortError") {
+          return;
+        }
+        // Fallback to import dialog if native picker is blocked by iframe or device policy
+      }
+    }
+    setPhonebookDialogOpen(true);
+  };
+
+  const handleContactsFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+
+    try {
+      const text = await file.text();
+      const isVCard = /\.vcf$/i.test(file.name) || /BEGIN:VCARD/i.test(text);
+      const parsed = isVCard ? parseVCardContacts(text) : parseTextOrCsvContacts(text);
+      applyMergedContacts(parsed);
+    } catch {
+      toast.error("Could not read that contacts file. Please try a .vcf or .csv file.");
+    }
+  };
+
+  const handleAddPastedContacts = () => {
+    if (!pasteText.trim()) {
+      toast.error("Paste one or more contacts first (e.g. Name, Phone).");
+      return;
+    }
+    const isVCard = /BEGIN:VCARD/i.test(pasteText);
+    const parsed = isVCard ? parseVCardContacts(pasteText) : parseTextOrCsvContacts(pasteText);
+    const added = applyMergedContacts(parsed);
+    if (added > 0) {
+      setPasteText("");
+    }
+  };
+
+  const handleAddManualRow = () => {
+    if (!manualName.trim() || !manualPhone.trim()) {
+      toast.error("Enter both a contact name and phone number.");
+      return;
+    }
+    const added = applyMergedContacts([{ fullName: manualName.trim(), phone: manualPhone.trim() }]);
+    if (added > 0) {
+      setManualName("");
+      setManualPhone("");
+    }
+  };
+
+  const handleUpdateImportedContact = (id: string, field: "fullName" | "phone", value: string) => {
+    setImportedContacts((prev) =>
+      prev.map((item) => (item.id === id ? { ...item, [field]: value } : item)),
+    );
+  };
+
+  const handleRemoveImportedContact = (id: string) => {
+    setImportedContacts((prev) => prev.filter((item) => item.id !== id));
+  };
+
+  const handleSubmitBatch = async () => {
+    const validationError = validateImportedContacts(importedContacts);
+    if (validationError) {
+      toast.error(validationError);
+      return;
+    }
+    if (!form.inviterId) {
+      toast.error("Please select your name under Who Invited You? before submitting.");
+      return;
+    }
+
+    setLoading(true);
+    try {
+      const isSelf = form.inviterId === "self";
+      const inviterObj = !isSelf ? inviters.find((inv) => inv.id === form.inviterId) : null;
+      const inviterLabel = isSelf
+        ? "Direct self-registration"
+        : inviterObj
+          ? `${inviterObj.full_name} (${(inviterObj.churches as any)?.name || "Church"})`
+          : "Selected Inviter";
+
+      const cleanContacts = importedContacts.map((c) => ({
+        fullName: c.fullName.trim(),
+        phone: c.phone.trim(),
+      }));
+
+      const syncResult = await submitWithBackgroundSync<any>({
+        formType: "member_registration",
+        label: `Phonebook Import (${cleanContacts.length} Attendees)`,
+        operation: "rpc",
+        target: "register_members_batch",
+        payload: {
+          p_inviter_id: isSelf ? null : form.inviterId,
+          p_contacts: cleanContacts,
+          p_church_id: null,
+        },
+        executeOnline: async () => {
+          const batchRes = await (rawSupabase as any).rpc("register_members_batch", {
+            p_inviter_id: isSelf ? null : form.inviterId,
+            p_contacts: cleanContacts,
+            p_church_id: null,
+          });
+
+          if (!batchRes.error) {
+            return batchRes;
+          }
+
+          if (isMissingBatchRpcError(batchRes.error)) {
+            const fallbackIds: string[] = [];
+            for (const contact of cleanContacts) {
+              const singleRes = await (rawSupabase as any).rpc("register_member", {
+                p_full_name: contact.fullName,
+                p_phone: contact.phone,
+                p_inviter_id: isSelf ? null : form.inviterId,
+                p_email: null,
+                p_occupation: null,
+                p_location: null,
+                p_date_of_birth: null,
+                p_church_id: null,
+              });
+              if (singleRes.error) {
+                return { data: null, error: singleRes.error };
+              }
+              if (singleRes.data) {
+                fallbackIds.push(String(singleRes.data));
+              }
+            }
+            return {
+              data: {
+                insertedCount: fallbackIds.length,
+                memberIds: fallbackIds,
+              },
+              error: null,
+            };
+          }
+
+          return batchRes;
+        },
+      });
+
+      if (syncResult.status === "queued") {
+        toast.success("Saved offline! Your imported contacts are queued.", {
+          description: "They will automatically sync to Supabase as soon as connectivity returns.",
+        });
+        setBatchResult({
+          count: cleanContacts.length,
+          inviterName: inviterLabel,
+          queued: true,
+        });
+        setImportedContacts([]);
+        setForm((p) => ({ ...p, inviterId: "" }));
+        return;
+      }
+
+      const returnedIds = Array.isArray(syncResult.data?.memberIds)
+        ? (syncResult.data.memberIds as string[])
+        : [];
+      const insertedCount = Number(syncResult.data?.insertedCount) || returnedIds.length || cleanContacts.length;
+
+      void queryClient.invalidateQueries({ queryKey: ["all-attendees"] });
+      void queryClient.invalidateQueries({ queryKey: ["attendees"] });
+
+      if (returnedIds.length > 0) {
+        const { error: emailError } = await supabase.functions.invoke("send-inviter-email", {
+          body: { memberIds: returnedIds },
+        });
+        if (emailError) {
+          console.error("Batch notification email failed:", emailError);
+        }
+      }
+
+      toast.success(`${insertedCount} contacts registered on behalf of ${inviterObj?.full_name || "your selection"}!`);
+      setBatchResult({
+        count: insertedCount,
+        inviterName: inviterLabel,
+      });
+      setImportedContacts([]);
+      setForm((p) => ({ ...p, inviterId: "" }));
+    } catch (err: unknown) {
+      toast.error(formatMemberRegistrationError(err));
+    } finally {
+      setLoading(false);
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isBatchMode) {
+      await handleSubmitBatch();
+      return;
+    }
+
     if (!form.fullName.trim() || !form.phone.trim()) {
       toast.error("Full Name and Phone are required.");
       return;
@@ -115,8 +394,8 @@ const RegistrationForm = () => {
                   <h1 style="color: #bf953f; font-size: 28px;">Welcome, ${form.fullName.trim()}!</h1>
                   <p style="font-size: 16px; color: #334155; line-height: 1.6; margin-bottom: 30px;">We are absolutely thrilled to have you with us.</p>
                 </div>
-              `
-            })
+              `,
+            }),
           });
           const rawWelcome = await welcomeResponse.text();
           let d;
@@ -142,7 +421,7 @@ const RegistrationForm = () => {
     const canvas = document.getElementById("qr-gen") as HTMLCanvasElement;
     if (canvas) {
       const pngUrl = canvas.toDataURL("image/png").replace("image/png", "image/octet-stream");
-      let downloadLink = document.createElement("a");
+      const downloadLink = document.createElement("a");
       downloadLink.href = pngUrl;
       const safeName = registeredMember?.name.replace(/[^a-zA-Z0-9]/g, "_") || "Attendee";
       downloadLink.download = `${safeName}_Ticket.png`;
@@ -151,6 +430,38 @@ const RegistrationForm = () => {
       document.body.removeChild(downloadLink);
     }
   };
+
+  if (batchResult) {
+    return (
+      <div className="text-center space-y-6 animate-fade-up" data-testid="batch-registration-success">
+        <div className="w-16 h-16 bg-green-500/20 text-green-500 rounded-full flex items-center justify-center mx-auto mb-4">
+          <CheckCircle2 className="w-8 h-8" />
+        </div>
+        <h3 className="text-2xl font-display font-bold text-foreground">
+          {batchResult.queued
+            ? `${batchResult.count} Imported Contacts Queued!`
+            : `${batchResult.count} Attendees Registered!`}
+        </h3>
+        <p className="text-muted-foreground font-body max-w-lg mx-auto">
+          {batchResult.queued ? (
+            <>
+              All <strong>{batchResult.count}</strong> contacts for <strong>{batchResult.inviterName}</strong> are saved offline and will automatically sync as soon as connectivity returns.
+            </>
+          ) : (
+            <>
+              Successfully submitted <strong>{batchResult.count}</strong> imported phonebook contact{batchResult.count === 1 ? "" : "s"} under{" "}
+              <strong>{batchResult.inviterName}</strong>. Your church administrator has been alerted.
+            </>
+          )}
+        </p>
+        <div className="flex justify-center">
+          <Button variant="outline" onClick={() => setBatchResult(null)}>
+            Register More Attendees
+          </Button>
+        </div>
+      </div>
+    );
+  }
 
   if (registeredMember) {
     return (
@@ -192,84 +503,333 @@ const RegistrationForm = () => {
   }
 
   return (
-    <form onSubmit={handleSubmit} className="space-y-5">
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        <div className="space-y-2">
-          <Label htmlFor="fullName">Full Name *</Label>
-          <Input id="fullName" value={form.fullName} onChange={e => setForm(p => ({ ...p, fullName: e.target.value }))} placeholder="Enter your full name" required />
-        </div>
-        <div className="space-y-2">
-          <Label htmlFor="email">Email</Label>
-          <Input id="email" type="email" value={form.email} onChange={e => setForm(p => ({ ...p, email: e.target.value }))} placeholder="your@email.com" />
-        </div>
-        <div className="space-y-2">
-          <Label htmlFor="phone">Phone *</Label>
-          <Input id="phone" value={form.phone} onChange={e => setForm(p => ({ ...p, phone: e.target.value }))} placeholder="+234..." required />
-        </div>
-        <div className="space-y-2">
-          <Label htmlFor="occupation">Occupation</Label>
-          <Input id="occupation" value={form.occupation} onChange={e => setForm(p => ({ ...p, occupation: e.target.value }))} placeholder="Your occupation" />
-        </div>
-        <div className="space-y-2">
-          <Label htmlFor="location">Location</Label>
-          <Input id="location" value={form.location} onChange={e => setForm(p => ({ ...p, location: e.target.value }))} placeholder="City, State" />
-        </div>
-        <div className="space-y-2">
-          <Label>Birthday</Label>
-          <div className="grid grid-cols-2 gap-2">
-            <Select
-              value={form.birthMonth}
-              onValueChange={(month) => {
-                const maxDay = getDaysInBirthdayMonth(month);
-                const nextDay = form.birthDay && Number(form.birthDay) > maxDay ? "" : form.birthDay;
-                setForm(p => ({ ...p, birthMonth: month, birthDay: nextDay }));
-              }}
+    <>
+      <form onSubmit={handleSubmit} className="space-y-5">
+        {/* Phonebook Quick Import Banner */}
+        <div className="rounded-2xl border border-gold/25 bg-gold/5 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="space-y-0.5">
+            <p className="text-sm font-semibold text-foreground flex items-center gap-2">
+              <BookUser className="w-4 h-4 text-gold shrink-0" />
+              Registering invited contacts from your phone?
+            </p>
+            <p className="text-xs text-muted-foreground">
+              Import names and phone numbers from your phonebook (location omitted), then select your name below to submit them on your behalf.
+            </p>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={handleOpenPhonebook}
+              data-testid="import-phonebook-btn"
+              className="border-gold/40 bg-background/70 hover:bg-gold/15 hover:text-gold text-foreground font-semibold gap-2 w-full sm:w-auto"
             >
-              <SelectTrigger aria-label="Birthday month">
-                <SelectValue placeholder="Month" />
-              </SelectTrigger>
-              <SelectContent className="max-h-[280px]">
-                {BIRTHDAY_MONTHS.map(month => (
-                  <SelectItem key={month.value} value={month.value}>{month.label}</SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <Select
-              value={form.birthDay}
-              onValueChange={(day) => setForm(p => ({ ...p, birthDay: day }))}
-            >
-              <SelectTrigger aria-label="Birthday day">
-                <SelectValue placeholder="Day" />
-              </SelectTrigger>
-              <SelectContent className="max-h-[280px]">
-                {birthdayDays.map(day => (
-                  <SelectItem key={day} value={day}>{Number(day)}</SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+              <BookUser className="w-4 h-4 text-gold" />
+              Import from Phonebook
+            </Button>
+            {hasNativePicker && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => setPhonebookDialogOpen(true)}
+                className="text-xs text-muted-foreground hover:text-foreground"
+                title="Import from .vcf / .csv file or paste contacts"
+              >
+                File / Paste
+              </Button>
+            )}
           </div>
         </div>
-      </div>
 
-      <div className="space-y-2">
-        <Label>Who Invited You? *</Label>
-        <Select value={form.inviterId} onValueChange={v => setForm(p => ({ ...p, inviterId: v }))}>
-          <SelectTrigger><SelectValue placeholder="Select your inviter" /></SelectTrigger>
-          <SelectContent className="max-h-[300px]">
-            <SelectItem value="self" className="font-bold text-gold">Direct self-registration</SelectItem>
-            {inviters.map(inv => (
-              <SelectItem key={inv.id} value={inv.id}>
-                {inv.full_name} ({(inv.churches as any)?.name || "Unknown"})
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-      </div>
+        {isBatchMode ? (
+          <div className="space-y-3 rounded-2xl border border-border/60 bg-background/40 p-4" data-testid="imported-contacts-panel">
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-border/40">
+              <div>
+                <h4 className="text-sm font-semibold text-foreground flex items-center gap-2">
+                  <Users className="w-4 h-4 text-gold" />
+                  Imported Phonebook Contacts ({importedContacts.length})
+                </h4>
+                <p className="text-xs text-muted-foreground">
+                  Only name and contact number are included (location omitted). Review or edit before submitting.
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setPhonebookDialogOpen(true)}
+                  className="text-xs h-8 gap-1"
+                >
+                  <Plus className="w-3.5 h-3.5" /> Add More
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setImportedContacts([])}
+                  className="text-xs h-8 text-muted-foreground hover:text-destructive gap-1"
+                  data-testid="clear-imported-contacts-btn"
+                >
+                  <X className="w-3.5 h-3.5" /> Single Form
+                </Button>
+              </div>
+            </div>
 
-      <Button type="submit" disabled={loading} className="w-full bg-gradient-gold text-accent-foreground font-semibold shadow-gold hover:opacity-90 transition-opacity h-12 text-base">
-        {loading ? "Registering..." : "Register as Attendee"}
-      </Button>
-    </form>
+            <div className="max-h-72 overflow-y-auto space-y-2 pr-1">
+              {importedContacts.map((contact, idx) => (
+                <div
+                  key={contact.id}
+                  data-testid="imported-contact-row"
+                  className="grid grid-cols-1 sm:grid-cols-[1fr_1fr_auto] gap-2 items-center bg-card/70 p-2.5 rounded-xl border border-border/40"
+                >
+                  <Input
+                    value={contact.fullName}
+                    onChange={(e) => handleUpdateImportedContact(contact.id, "fullName", e.target.value)}
+                    placeholder={`Contact #${idx + 1} Full Name`}
+                    aria-label={`Imported contact ${idx + 1} name`}
+                    className="h-9 text-sm"
+                    required
+                  />
+                  <Input
+                    value={contact.phone}
+                    onChange={(e) => handleUpdateImportedContact(contact.id, "phone", e.target.value)}
+                    placeholder="Phone number"
+                    aria-label={`Imported contact ${idx + 1} phone`}
+                    className="h-9 text-sm"
+                    required
+                  />
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    onClick={() => handleRemoveImportedContact(contact.id)}
+                    aria-label={`Remove ${contact.fullName}`}
+                    className="h-9 w-9 text-muted-foreground hover:text-destructive justify-self-end"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </Button>
+                </div>
+              ))}
+            </div>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className="space-y-2">
+              <Label htmlFor="fullName">Full Name *</Label>
+              <Input id="fullName" value={form.fullName} onChange={e => setForm(p => ({ ...p, fullName: e.target.value }))} placeholder="Enter your full name" required />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="email">Email</Label>
+              <Input id="email" type="email" value={form.email} onChange={e => setForm(p => ({ ...p, email: e.target.value }))} placeholder="your@email.com" />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="phone">Phone *</Label>
+              <Input id="phone" value={form.phone} onChange={e => setForm(p => ({ ...p, phone: e.target.value }))} placeholder="+233..." required />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="occupation">Occupation</Label>
+              <Input id="occupation" value={form.occupation} onChange={e => setForm(p => ({ ...p, occupation: e.target.value }))} placeholder="Your occupation" />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="location">Location</Label>
+              <Input id="location" value={form.location} onChange={e => setForm(p => ({ ...p, location: e.target.value }))} placeholder="City, Region" />
+            </div>
+            <div className="space-y-2">
+              <Label>Birthday</Label>
+              <div className="grid grid-cols-2 gap-2">
+                <Select
+                  value={form.birthMonth}
+                  onValueChange={(month) => {
+                    const maxDay = getDaysInBirthdayMonth(month);
+                    const nextDay = form.birthDay && Number(form.birthDay) > maxDay ? "" : form.birthDay;
+                    setForm(p => ({ ...p, birthMonth: month, birthDay: nextDay }));
+                  }}
+                >
+                  <SelectTrigger aria-label="Birthday month">
+                    <SelectValue placeholder="Month" />
+                  </SelectTrigger>
+                  <SelectContent className="max-h-[280px]">
+                    {BIRTHDAY_MONTHS.map(month => (
+                      <SelectItem key={month.value} value={month.value}>{month.label}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <Select
+                  value={form.birthDay}
+                  onValueChange={(day) => setForm(p => ({ ...p, birthDay: day }))}
+                >
+                  <SelectTrigger aria-label="Birthday day">
+                    <SelectValue placeholder="Day" />
+                  </SelectTrigger>
+                  <SelectContent className="max-h-[280px]">
+                    {birthdayDays.map(day => (
+                      <SelectItem key={day} value={day}>{Number(day)}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+          </div>
+        )}
+
+        <div className="space-y-2">
+          <Label>
+            {isBatchMode ? "Who Invited You? (Select Your Name as Inviter) *" : "Who Invited You? *"}
+          </Label>
+          <Select value={form.inviterId} onValueChange={v => setForm(p => ({ ...p, inviterId: v }))}>
+            <SelectTrigger data-testid="inviter-select-trigger">
+              <SelectValue placeholder={isBatchMode ? "Select your name to submit on your behalf" : "Select your inviter"} />
+            </SelectTrigger>
+            <SelectContent className="max-h-[300px]">
+              <SelectItem value="self" className="font-bold text-gold">Direct self-registration</SelectItem>
+              {inviters.map(inv => (
+                <SelectItem key={inv.id} value={inv.id}>
+                  {inv.full_name} ({(inv.churches as any)?.name || "Unknown"})
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+
+        <Button
+          type="submit"
+          disabled={loading}
+          data-testid="submit-registration-btn"
+          className="w-full bg-gradient-gold text-accent-foreground font-semibold shadow-gold hover:opacity-90 transition-opacity h-12 text-base"
+        >
+          {loading
+            ? isBatchMode
+              ? `Submitting ${importedContacts.length} Contacts...`
+              : "Registering..."
+            : isBatchMode
+              ? `Submit ${importedContacts.length} Contact${importedContacts.length === 1 ? "" : "s"} to Attendee List`
+              : "Register as Attendee"}
+        </Button>
+      </form>
+
+      {/* Fallback / Multi-Contact Phonebook Import Modal */}
+      <Dialog open={phonebookDialogOpen} onOpenChange={setPhonebookDialogOpen}>
+        <DialogContent className="sm:max-w-lg bg-card border-border/60" data-testid="phonebook-import-dialog">
+          <DialogHeader>
+            <DialogTitle className="font-display text-xl flex items-center gap-2">
+              <BookUser className="w-5 h-5 text-gold" />
+              Import Contacts from Phonebook
+            </DialogTitle>
+            <DialogDescription className="text-xs sm:text-sm">
+              Import contact names and phone numbers (location is omitted). Upload an exported contacts file (.vcf / .csv), paste a list, or add contacts directly.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-4 py-1">
+            {hasNativePicker && (
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => {
+                  setPhonebookDialogOpen(false);
+                  void handleOpenPhonebook();
+                }}
+                className="w-full justify-center gap-2 border-gold/40 text-gold hover:bg-gold/10"
+              >
+                <BookUser className="w-4 h-4" />
+                Open Device Phonebook Picker
+              </Button>
+            )}
+
+            <div className="rounded-xl border border-dashed border-border/70 bg-background/50 p-3.5 flex items-center justify-between gap-3">
+              <div className="space-y-0.5">
+                <p className="text-sm font-medium text-foreground">Upload Contacts File (.vcf or .csv)</p>
+                <p className="text-xs text-muted-foreground">Exported from Android, iPhone (vCard), or Google Contacts</p>
+              </div>
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept=".vcf,.csv,.txt,text/vcard,text/x-vcard,text/csv"
+                onChange={handleContactsFileUpload}
+                className="hidden"
+                data-testid="phonebook-file-input"
+              />
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => fileInputRef.current?.click()}
+                className="gap-1.5 shrink-0"
+              >
+                <FileUp className="w-4 h-4 text-gold" /> Choose File
+              </Button>
+            </div>
+
+            <div className="space-y-2">
+              <Label className="text-xs uppercase tracking-wider text-muted-foreground">Quick Add Contact</Label>
+              <div className="grid grid-cols-1 sm:grid-cols-[1fr_1fr_auto] gap-2">
+                <Input
+                  value={manualName}
+                  onChange={(e) => setManualName(e.target.value)}
+                  placeholder="Full Name"
+                  data-testid="manual-contact-name"
+                />
+                <Input
+                  value={manualPhone}
+                  onChange={(e) => setManualPhone(e.target.value)}
+                  placeholder="Phone Number"
+                  data-testid="manual-contact-phone"
+                />
+                <Button
+                  type="button"
+                  variant="secondary"
+                  onClick={handleAddManualRow}
+                  data-testid="quick-add-contact-btn"
+                  className="gap-1"
+                >
+                  <Plus className="w-4 h-4" /> Add
+                </Button>
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <Label htmlFor="paste-contacts" className="text-xs uppercase tracking-wider text-muted-foreground">
+                Or Paste Multiple Contacts (one per line: Name, Phone)
+              </Label>
+              <Textarea
+                id="paste-contacts"
+                value={pasteText}
+                onChange={(e) => setPasteText(e.target.value)}
+                placeholder={"Ama Mensah, +233 24 123 4567\nKwame Boateng, 054 987 6543"}
+                rows={4}
+                data-testid="paste-contacts-textarea"
+              />
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={handleAddPastedContacts}
+                data-testid="add-pasted-contacts-btn"
+                className="w-full"
+              >
+                Import Pasted List
+              </Button>
+            </div>
+          </div>
+
+          <DialogFooter className="flex items-center justify-between sm:justify-between gap-2">
+            <span className="text-xs text-muted-foreground">
+              {importedContacts.length} contact{importedContacts.length === 1 ? "" : "s"} in list
+            </span>
+            <Button
+              type="button"
+              onClick={() => setPhonebookDialogOpen(false)}
+              className="bg-gradient-gold text-navy font-semibold"
+              data-testid="phonebook-dialog-done-btn"
+            >
+              Done ({importedContacts.length})
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </>
   );
 };
 

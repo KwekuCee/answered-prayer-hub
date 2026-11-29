@@ -5,7 +5,7 @@ BEGIN;
 CREATE TABLE IF NOT EXISTS public.church_email_alerts (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   event_key text NOT NULL UNIQUE,
-  kind text NOT NULL CHECK (kind IN ('inviter_registered', 'daily_attendees')),
+  kind text NOT NULL CHECK (kind IN ('inviter_registered', 'attendee_registered', 'daily_attendees')),
   church_id uuid NOT NULL REFERENCES public.churches(id) ON DELETE CASCADE,
   recipient_user_id uuid NOT NULL,
   recipient_email text NOT NULL,
@@ -20,6 +20,10 @@ CREATE TABLE IF NOT EXISTS public.church_email_alerts (
   created_at timestamptz NOT NULL DEFAULT now(),
   sent_at timestamptz
 );
+ALTER TABLE public.church_email_alerts DROP CONSTRAINT IF EXISTS church_email_alerts_kind_check;
+ALTER TABLE public.church_email_alerts ADD CONSTRAINT church_email_alerts_kind_check
+  CHECK (kind IN ('inviter_registered', 'attendee_registered', 'daily_attendees'));
+
 GRANT ALL ON public.church_email_alerts TO service_role;
 REVOKE ALL ON public.church_email_alerts FROM anon, authenticated;
 ALTER TABLE public.church_email_alerts ENABLE ROW LEVEL SECURITY;
@@ -49,6 +53,61 @@ REVOKE ALL ON FUNCTION public.queue_church_inviter_alert() FROM PUBLIC, anon, au
 DROP TRIGGER IF EXISTS church_inviter_email_after_insert ON public.inviters;
 CREATE TRIGGER church_inviter_email_after_insert AFTER INSERT ON public.inviters
 FOR EACH ROW EXECUTE FUNCTION public.queue_church_inviter_alert();
+
+CREATE OR REPLACE FUNCTION public.queue_church_attendee_alert()
+RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = public
+AS $$
+DECLARE
+  v_inviter_id uuid;
+  v_church_id uuid;
+  v_inviter_name text;
+  v_attendee_name text;
+BEGIN
+  IF current_setting('app.suppress_row_attendee_alert', true) = '1' THEN
+    RETURN NEW;
+  END IF;
+
+  v_inviter_id := NULLIF(to_jsonb(NEW)->>'inviter_id', '')::uuid;
+  v_church_id := NEW.church_id;
+
+  IF v_inviter_id IS NOT NULL THEN
+    SELECT i.full_name, COALESCE(v_church_id, i.church_id)
+    INTO v_inviter_name, v_church_id
+    FROM public.inviters i
+    WHERE i.id = v_inviter_id;
+  END IF;
+
+  IF v_church_id IS NULL THEN
+    RETURN NEW;
+  END IF;
+
+  v_attendee_name := COALESCE(NULLIF(btrim(COALESCE(to_jsonb(NEW)->>'full_name', '')), ''), 'New Attendee');
+
+  INSERT INTO public.church_email_alerts (event_key, kind, church_id, recipient_user_id, recipient_email, payload)
+  SELECT 'church-alert:attendee_registered:' || NEW.id || ':' || p.user_id,
+    'attendee_registered', v_church_id, p.user_id, u.email,
+    jsonb_strip_nulls(jsonb_build_object(
+      'churchName', c.name,
+      'adminName', p.full_name,
+      'attendeeName', v_attendee_name,
+      'inviterName', NULLIF(btrim(COALESCE(v_inviter_name, '')), ''),
+      'attendeeCount', 1
+    ))
+  FROM public.profiles p
+  JOIN auth.users u ON u.id = p.user_id
+  JOIN public.churches c ON c.id = v_church_id
+  WHERE p.church_id = v_church_id AND u.email_confirmed_at IS NOT NULL
+    AND u.email IS NOT NULL
+    AND EXISTS (SELECT 1 FROM public.user_roles r WHERE r.user_id = p.user_id AND r.role = 'church_admin')
+  ON CONFLICT (event_key) DO NOTHING;
+
+  RETURN NEW;
+END;
+$$;
+REVOKE ALL ON FUNCTION public.queue_church_attendee_alert() FROM PUBLIC, anon, authenticated;
+DROP TRIGGER IF EXISTS church_attendee_email_after_insert ON public.members;
+CREATE TRIGGER church_attendee_email_after_insert AFTER INSERT ON public.members
+FOR EACH ROW EXECUTE FUNCTION public.queue_church_attendee_alert();
 
 DROP FUNCTION IF EXISTS public.queue_church_daily_alerts();
 CREATE OR REPLACE FUNCTION public.queue_church_daily_alerts()

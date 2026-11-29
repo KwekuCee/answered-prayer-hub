@@ -11,7 +11,10 @@ const BodySchema = z.union([
   }).strict(),
 ]);
 const PayloadSchema = z.object({
-  churchName: z.string().min(1), adminName: z.string(), inviterName: z.string().optional(),
+  churchName: z.string().min(1),
+  adminName: z.string(),
+  inviterName: z.string().optional(),
+  attendeeName: z.string().optional(),
   reportDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
   attendeeCount: z.number().int().nonnegative().optional(),
 });

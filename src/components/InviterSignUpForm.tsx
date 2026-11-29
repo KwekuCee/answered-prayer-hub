@@ -5,10 +5,11 @@ import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Eye, EyeOff } from "lucide-react";
 
 const InviterSignUpForm = () => {
+  const queryClient = useQueryClient();
   const { data: churches = [] } = useQuery({
     queryKey: ["churches-list"],
     queryFn: async () => {
@@ -41,7 +42,7 @@ const InviterSignUpForm = () => {
 
     setLoading(true);
     try {
-      const { error } = await supabase.rpc("register_inviter" as any, {
+      const { data: inviterId, error } = await supabase.rpc("register_inviter" as any, {
         p_full_name: form.fullName.trim(),
         p_email: form.email.trim(),
         p_phone: form.phone.trim(),
@@ -49,6 +50,18 @@ const InviterSignUpForm = () => {
         p_auth_code: form.authCode.trim(),
       });
       if (error) throw error;
+
+      void queryClient.invalidateQueries({ queryKey: ["inviters"] });
+      void queryClient.invalidateQueries({ queryKey: ["all-inviters"] });
+
+      if (inviterId) {
+        const { error: alertError } = await supabase.functions.invoke("send-inviter-email", {
+          body: { inviterId: String(inviterId) },
+        });
+        if (alertError) {
+          console.error("Church administrator alert failed:", alertError);
+        }
+      }
 
       toast.success("You're now registered as an inviter! Start inviting members.");
       setForm({ fullName: "", email: "", phone: "", churchId: "", authCode: "" });

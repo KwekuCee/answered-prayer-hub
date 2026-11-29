@@ -77,4 +77,37 @@ describe("church administrator alert rules", () => {
     expect(html).toContain("https://korlebustandsinworship.org/church-admin");
     expect(text).toContain("42 attendees registered under Zion Assemblies on 2026-11-26");
   });
+  it("renders single and batch attendee registration alerts with escaping and login CTA", () => {
+    const single = renderChurchAlert(
+      {
+        kind: "attendee_registered",
+        churchName: "Covenant Chapel",
+        adminName: "Pastor Yaw",
+        attendeeName: "Akua <img src=x onerror=alert(1)>",
+        inviterName: "Kofi Boateng",
+      },
+      "https://korlebustandsinworship.org",
+      "https://korlebustandsinworship.org/images/email-logo.webp",
+    );
+    expect(single.subject).toContain("New attendee registered");
+    expect(single.html).toContain("&lt;img src=x onerror=alert(1)&gt;");
+    expect(single.html).not.toContain("<img src=x");
+    expect(single.html).toContain("Invited by Kofi Boateng");
+    expect(single.html).toContain("https://korlebustandsinworship.org/church-admin");
+
+    const batch = renderChurchAlert(
+      {
+        kind: "attendee_registered",
+        churchName: "Covenant Chapel",
+        adminName: "Pastor Yaw",
+        inviterName: "Kofi Boateng",
+        attendeeCount: 8,
+      },
+      "https://korlebustandsinworship.org",
+      "https://korlebustandsinworship.org/images/email-logo.webp",
+    );
+    expect(batch.subject).toContain("8 new attendees registered by Kofi Boateng");
+    expect(batch.html).toContain("8 Attendees Registered");
+    expect(batch.text).toContain("8 new attendees were registered under Covenant Chapel by Kofi Boateng");
+  });
 });
