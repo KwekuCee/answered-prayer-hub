@@ -4,11 +4,13 @@ import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { supabase } from "@/integrations/supabase/client";
+import { submitWithBackgroundSync } from "@/integrations/supabase/offlineSubmit";
 import { toast } from "sonner";
 import { Music } from "lucide-react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 export const SpecialChoirForm = ({ onSuccess }: { onSuccess?: () => void }) => {
+  const queryClient = useQueryClient();
   const [loading, setLoading] = useState(false);
   const [submitted, setSubmitted] = useState(false);
   const [formData, setFormData] = useState({
@@ -57,22 +59,33 @@ export const SpecialChoirForm = ({ onSuccess }: { onSuccess?: () => void }) => {
       const churchNameResolved = selectedChurch ? selectedChurch.name : (formData.churchNameCustom.trim() || null);
       const count = parseInt(formData.estimatedMembers, 10) || 1;
 
-      const { error: choirError } = await supabase.rpc("register_special_choir" as any, {
-        p_choir_name: formData.choirName.trim(),
-        p_church_id: selectedChurch ? selectedChurch.id : null,
-        p_church_name: churchNameResolved,
-        p_leader_name: formData.leaderName.trim(),
-        p_leader_phone: formData.leaderPhone.trim(),
-        p_leader_email: formData.leaderEmail.trim() || null,
-        p_estimated_members: count,
-        p_instrument_requirements: formData.instrumentRequirements.trim() || null,
-        p_rehearsal_schedule: formData.rehearsalSchedule.trim() || null,
+      const syncResult = await submitWithBackgroundSync({
+        formType: "choir_registration",
+        label: "Special Choir Registration",
+        operation: "rpc",
+        target: "register_special_choir",
+        payload: {
+          p_choir_name: formData.choirName.trim(),
+          p_church_id: selectedChurch ? selectedChurch.id : null,
+          p_church_name: churchNameResolved,
+          p_leader_name: formData.leaderName.trim(),
+          p_leader_phone: formData.leaderPhone.trim(),
+          p_leader_email: formData.leaderEmail.trim() || null,
+          p_estimated_members: count,
+          p_instrument_requirements: formData.instrumentRequirements.trim() || null,
+          p_rehearsal_schedule: formData.rehearsalSchedule.trim() || null,
+        },
       });
 
-      if (choirError) throw choirError;
-
       setSubmitted(true);
-      toast.success(`Choir '${formData.choirName}' registered successfully with ${count} singers!`);
+      if (syncResult.status === "queued") {
+        toast.success(`Choir '${formData.choirName}' queued for background sync!`, {
+          description: "It will automatically sync to Supabase once your connection is restored.",
+        });
+      } else {
+        void queryClient.invalidateQueries({ queryKey: ["all-churches"] });
+        toast.success(`Choir '${formData.choirName}' registered successfully with ${count} singers!`);
+      }
       if (onSuccess) onSuccess();
     } catch (err: unknown) {
       console.error("Special choir registration error:", err);

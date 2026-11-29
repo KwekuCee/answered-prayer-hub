@@ -4,14 +4,16 @@ import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { supabase } from "@/integrations/supabase/client";
+import { submitWithBackgroundSync } from "@/integrations/supabase/offlineSubmit";
 import { toast } from "sonner";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { QRCodeCanvas } from "qrcode.react";
 import { Download } from "lucide-react";
 import { BIRTHDAY_MONTHS, buildBirthdayDateString, getDaysInBirthdayMonth } from "@/utils/birthday";
 import { formatMemberRegistrationError } from "@/utils/registration";
 
 const RegistrationForm = () => {
+  const queryClient = useQueryClient();
   const { data: inviters = [] } = useQuery({
     queryKey: ["inviters"],
     queryFn: async () => {
@@ -29,7 +31,7 @@ const RegistrationForm = () => {
     location: "", birthMonth: "", birthDay: "", inviterId: "",
   });
   const [loading, setLoading] = useState(false);
-  const [registeredMember, setRegisteredMember] = useState<{ id: string; name: string } | null>(null);
+  const [registeredMember, setRegisteredMember] = useState<{ id: string; name: string; queued?: boolean } | null>(null);
 
   const birthdayDays = Array.from(
     { length: getDaysInBirthdayMonth(form.birthMonth || "01") },
@@ -56,19 +58,36 @@ const RegistrationForm = () => {
       const isSelf = form.inviterId === "self";
       const birthdayDate = buildBirthdayDateString(form.birthMonth, form.birthDay);
 
-      const { data: memberId, error } = await supabase.rpc("register_member" as any, {
-        p_full_name: form.fullName.trim(),
-        p_phone: form.phone.trim(),
-        p_inviter_id: isSelf ? null : form.inviterId,
-        p_email: form.email.trim() || null,
-        p_occupation: form.occupation.trim() || null,
-        p_location: form.location.trim() || null,
-        p_date_of_birth: birthdayDate,
-        p_church_id: null,
+      const syncResult = await submitWithBackgroundSync<string>({
+        formType: "member_registration",
+        label: "Attendee Registration",
+        operation: "rpc",
+        target: "register_member",
+        payload: {
+          p_full_name: form.fullName.trim(),
+          p_phone: form.phone.trim(),
+          p_inviter_id: isSelf ? null : form.inviterId,
+          p_email: form.email.trim() || null,
+          p_occupation: form.occupation.trim() || null,
+          p_location: form.location.trim() || null,
+          p_date_of_birth: birthdayDate,
+          p_church_id: null,
+        },
       });
-      if (error) throw error;
 
-      const insertedMember = { id: String(memberId) };
+      if (syncResult.status === "queued") {
+        toast.success("Saved offline! Your registration is queued.", {
+          description: "It will automatically be sent to Supabase as soon as your internet returns.",
+        });
+        setRegisteredMember({ id: `queued-${syncResult.queueId}`, name: form.fullName, queued: true });
+        setForm({ fullName: "", email: "", phone: "", occupation: "", location: "", birthMonth: "", birthDay: "", inviterId: "" });
+        return;
+      }
+
+      const insertedMember = { id: String(syncResult.data) };
+
+      void queryClient.invalidateQueries({ queryKey: ["all-attendees"] });
+      void queryClient.invalidateQueries({ queryKey: ["attendees"] });
 
       const { error: emailError } = await supabase.functions.invoke("send-inviter-email", {
         body: { memberId: insertedMember.id },
@@ -86,7 +105,7 @@ const RegistrationForm = () => {
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
               from: "Korle Bu Stands in Worship",
-              to: [form.email.trim()], // Array with exactly 1 email
+              to: [form.email.trim()],
               subject: "Welcome to Korle Bu Stands in Worship!",
               html: `
                 <div style="max-width: 600px; margin: 0 auto; background-color: #ffffff; border-radius: 12px; padding: 40px; box-shadow: 0 4px 20px rgba(0,0,0,0.05); font-family: sans-serif; text-align: center; color: #0a1128;">
@@ -101,7 +120,7 @@ const RegistrationForm = () => {
           });
           const rawWelcome = await welcomeResponse.text();
           let d;
-          try { d = JSON.parse(rawWelcome); } catch (ex) { d = rawWelcome; }
+          try { d = JSON.parse(rawWelcome); } catch { d = rawWelcome; }
 
           if (!welcomeResponse.ok) console.error("Gmail SMTP rejected welcome email via proxy:", d);
         } catch (fetchErr) {
@@ -139,17 +158,31 @@ const RegistrationForm = () => {
         <div className="w-16 h-16 bg-green-500/20 text-green-500 rounded-full flex items-center justify-center mx-auto mb-4">
           <svg className="w-8 h-8" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M5 13l4 4L19 7"></path></svg>
         </div>
-        <h3 className="text-2xl font-display font-bold text-foreground">Registration Successful!</h3>
+        <h3 className="text-2xl font-display font-bold text-foreground">
+          {registeredMember.queued ? "Registration Queued for Sync!" : "Registration Successful!"}
+        </h3>
         <p className="text-muted-foreground font-body">
-          Welcome, <strong>{registeredMember.name}</strong>. Please save or screenshot this QR Code. You will need to show it at the event entrance for quick check-in.
+          {registeredMember.queued ? (
+            <>
+              Thank you, <strong>{registeredMember.name}</strong>. Your registration has been saved offline and queued via Background Sync—it will be sent automatically as soon as connectivity returns.
+            </>
+          ) : (
+            <>
+              Welcome, <strong>{registeredMember.name}</strong>. Please save or screenshot this QR Code. You will need to show it at the event entrance for quick check-in.
+            </>
+          )}
         </p>
-        <div className="bg-white p-4 rounded-xl inline-block shadow-lg mx-auto">
-          <QRCodeCanvas id="qr-gen" value={registeredMember.id} size={200} level="M" />
-        </div>
+        {!registeredMember.queued && (
+          <div className="bg-white p-4 rounded-xl inline-block shadow-lg mx-auto">
+            <QRCodeCanvas id="qr-gen" value={registeredMember.id} size={200} level="M" />
+          </div>
+        )}
         <div className="flex flex-col sm:flex-row gap-3 justify-center items-center mt-4">
-          <Button onClick={downloadQRCode} className="bg-gold hover:bg-gold-light text-navy font-bold flex items-center gap-2">
-            <Download className="w-4 h-4" /> Download QR Code Ticket
-          </Button>
+          {!registeredMember.queued && (
+            <Button onClick={downloadQRCode} className="bg-gold hover:bg-gold-light text-navy font-bold flex items-center gap-2">
+              <Download className="w-4 h-4" /> Download QR Code Ticket
+            </Button>
+          )}
           <Button variant="outline" onClick={() => setRegisteredMember(null)}>
             Register Another Attendee
           </Button>

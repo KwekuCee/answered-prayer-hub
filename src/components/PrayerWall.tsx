@@ -1,6 +1,7 @@
-import React, { useState, useEffect } from "react";
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import React, { useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
+import { submitWithBackgroundSync } from "@/integrations/supabase/offlineSubmit";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -173,13 +174,18 @@ export const PrayerWall: React.FC = () => {
       old.map((item) => (item.id === request.id ? { ...item, praying_count: newCount } : item))
     );
 
-    // Sync to Supabase
+    // Sync to Supabase via Background Sync
     try {
       if (!request.id.startsWith("seed-")) {
-        await supabase
-          .from("prayer_wall")
-          .update({ praying_count: newCount })
-          .eq("id", request.id);
+        await submitWithBackgroundSync({
+          formType: "prayer_wall_pray",
+          label: "Prayer Agreement",
+          operation: "update",
+          target: "prayer_wall",
+          matchColumn: "id",
+          matchValue: request.id,
+          payload: { praying_count: newCount },
+        });
       }
     } catch (e) {
       console.warn("Could not sync prayer count to Supabase:", e);
@@ -207,21 +213,24 @@ export const PrayerWall: React.FC = () => {
     };
 
     try {
-      const { data, error } = await supabase.from("prayer_wall").insert({
-        author_name: newRequestItem.author_name,
-        is_anonymous: newRequestItem.is_anonymous,
-        category: newRequestItem.category,
-        title: newRequestItem.title,
-        request: newRequestItem.request,
-        praying_count: 1,
-      }).select();
+      const syncResult = await submitWithBackgroundSync<PrayerWallRequest[]>({
+        formType: "prayer_wall",
+        label: "Prayer Wall Request",
+        operation: "insert",
+        target: "prayer_wall",
+        selectReturned: true,
+        payload: {
+          author_name: newRequestItem.author_name,
+          is_anonymous: newRequestItem.is_anonymous,
+          category: newRequestItem.category,
+          title: newRequestItem.title,
+          request: newRequestItem.request,
+          praying_count: 1,
+        },
+      });
 
-      if (error) {
-        console.warn("Supabase insert notice:", error);
-      }
-
-      // Add to query cache
-      const finalItem = data && data[0] ? data[0] : newRequestItem;
+      const returnedData = syncResult.status === "synced" ? syncResult.data : null;
+      const finalItem = returnedData && returnedData[0] ? returnedData[0] : newRequestItem;
       queryClient.setQueryData<PrayerWallRequest[]>(["prayer-wall-requests"], (old = []) => [
         finalItem,
         ...old,
@@ -240,9 +249,16 @@ export const PrayerWall: React.FC = () => {
       setPrayedIds(updatedPrayed);
       localStorage.setItem("ksw_prayed_requests", JSON.stringify(Array.from(updatedPrayed)));
 
-      toast.success("Prayer request posted to the wall!", {
-        description: "The brethren will stand in faith and prayer with you.",
-      });
+      if (syncResult.status === "queued") {
+        toast.success("Prayer request saved & queued for background sync!", {
+          description: "It will automatically sync to Supabase once connectivity returns.",
+        });
+      } else {
+        void queryClient.invalidateQueries({ queryKey: ["prayer-wall-requests"] });
+        toast.success("Prayer request posted to the wall!", {
+          description: "The brethren will stand in faith and prayer with you.",
+        });
+      }
 
       setForm({
         author_name: "",
@@ -253,7 +269,7 @@ export const PrayerWall: React.FC = () => {
       });
       setIsDialogOpen(false);
     } catch (err: any) {
-      toast.error(err.message || "Failed to post request. Saved locally.");
+      toast.error(err.message || "Failed to post request.");
     } finally {
       setIsSubmitting(false);
     }

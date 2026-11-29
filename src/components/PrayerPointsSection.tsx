@@ -1,14 +1,16 @@
 import { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { supabase } from "@/integrations/supabase/client";
+import { submitWithBackgroundSync } from "@/integrations/supabase/offlineSubmit";
 import { toast } from "sonner";
-import { Send, ShieldCheck, Lock, HeartHandshake, CheckCircle2 } from "lucide-react";
+import { Send, ShieldCheck, Lock, CheckCircle2 } from "lucide-react";
 
 export const PrayerPointsSection = () => {
+    const queryClient = useQueryClient();
     const [form, setForm] = useState({ name: "", phone: "", prayer_request: "" });
     const [loading, setLoading] = useState(false);
     const [submitted, setSubmitted] = useState(false);
@@ -39,16 +41,18 @@ export const PrayerPointsSection = () => {
             : form.prayer_request.trim();
 
         try {
-            const { error } = await supabase.from("prayer_points").insert({
-                name: nameVal,
-                request: reqVal,
-                program_id: activeProgram?.id || null,
-                status: "pending",
+            const syncResult = await submitWithBackgroundSync({
+                formType: "prayer_point",
+                label: "Confidential Prayer Request",
+                operation: "insert",
+                target: "prayer_points",
+                payload: {
+                    name: nameVal,
+                    request: reqVal,
+                    program_id: activeProgram?.id || null,
+                    status: "pending",
+                },
             });
-
-            if (error) {
-                console.warn("Notice saving prayer point to backend:", error);
-            }
 
             // Always save a copy to local storage backup
             try {
@@ -65,17 +69,20 @@ export const PrayerPointsSection = () => {
             }
 
             setSubmitted(true);
-            toast.success("Your prayer request was received! Our pastoral team is praying with you.", {
-                description: "Your request is strictly confidential and received directly on the backend.",
-            });
+            if (syncResult.status === "queued") {
+                toast.success("Prayer request saved & queued for background sync!", {
+                    description: "It will automatically be sent to Supabase as soon as connectivity returns.",
+                });
+            } else {
+                void queryClient.invalidateQueries({ queryKey: ["all-prayer-points"] });
+                toast.success("Your prayer request was received! Our pastoral team is praying with you.", {
+                    description: "Your request is strictly confidential and received directly on the backend.",
+                });
+            }
             setForm({ name: "", phone: "", prayer_request: "" });
         } catch (err) {
             console.warn("Error submitting prayer point:", err);
-            setSubmitted(true);
-            toast.success("Your prayer request was noted! Standing in agreement with you.", {
-                description: "Your request remains 100% confidential.",
-            });
-            setForm({ name: "", phone: "", prayer_request: "" });
+            toast.error("Could not send prayer request right now. Please try again.");
         } finally {
             setLoading(false);
         }

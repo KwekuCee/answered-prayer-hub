@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { supabase } from "@/integrations/supabase/client";
+import { useQueryClient } from "@tanstack/react-query";
+import { submitWithBackgroundSync } from "@/integrations/supabase/offlineSubmit";
 import { toast } from "sonner";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -11,6 +12,7 @@ import Navbar from "@/components/Navbar";
 import { Sparkles, ArrowLeft, Send, CheckCircle2 } from "lucide-react";
 
 const ShareTestimony = () => {
+  const queryClient = useQueryClient();
   const [authorName, setAuthorName] = useState("");
   const [churchName, setChurchName] = useState("");
   const [content, setContent] = useState("");
@@ -35,16 +37,18 @@ const ShareTestimony = () => {
     };
 
     try {
-      const { error } = await supabase.from("testimonials").insert([{
-        author_name: newTestimony.author_name,
-        church_name: newTestimony.church_name,
-        content: newTestimony.content,
-        is_approved: false, // Pending admin approval on server
-      }]);
-
-      if (error) {
-        console.warn("Notice saving testimony to server:", error);
-      }
+      const result = await submitWithBackgroundSync({
+        formType: "testimony",
+        label: "Testimony",
+        operation: "insert",
+        target: "testimonials",
+        payload: {
+          author_name: newTestimony.author_name,
+          church_name: newTestimony.church_name,
+          content: newTestimony.content,
+          is_approved: false,
+        },
+      });
 
       // Save to local cache so user sees their submission immediately
       try {
@@ -55,23 +59,22 @@ const ShareTestimony = () => {
         // ignore storage errors
       }
 
-      toast.success("Thank you! Your testimony has been submitted.", {
-        description: "Your story is recorded and will inspire many on the homepage.",
-      });
-      navigate("/");
-    } catch {
-      try {
-        const stored = JSON.parse(localStorage.getItem("ksw_user_submitted_testimonies") || "[]");
-        stored.unshift(newTestimony);
-        localStorage.setItem("ksw_user_submitted_testimonies", JSON.stringify(stored));
-      } catch {
-        // ignore
-      }
+      void queryClient.invalidateQueries({ queryKey: ["live-testimonies-grid"] });
+      void queryClient.invalidateQueries({ queryKey: ["live-testimonials"] });
 
-      toast.success("Testimony submitted! We appreciate you sharing your story.", {
-        description: "Your story has been saved successfully.",
-      });
+      if (result.status === "queued") {
+        toast.success("Testimony saved & queued for background sync!", {
+          description: "It will automatically be sent to Supabase as soon as your connection returns.",
+        });
+      } else {
+        toast.success("Thank you! Your testimony has been submitted.", {
+          description: "Your story is recorded and will inspire many on the homepage.",
+        });
+      }
       navigate("/");
+    } catch (err) {
+      console.warn("Testimony submission error:", err);
+      toast.error("Could not submit testimony right now. Please try again.");
     } finally {
       setLoading(false);
     }

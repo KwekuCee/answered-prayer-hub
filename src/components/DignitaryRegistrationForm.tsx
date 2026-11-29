@@ -1,13 +1,15 @@
 import { useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { supabase } from "@/integrations/supabase/client";
+import { submitWithBackgroundSync } from "@/integrations/supabase/offlineSubmit";
 import { toast } from "sonner";
 import { Award } from "lucide-react";
 
 export const DignitaryRegistrationForm = ({ onSuccess }: { onSuccess?: () => void }) => {
+  const queryClient = useQueryClient();
   const [loading, setLoading] = useState(false);
   const [submitted, setSubmitted] = useState(false);
   const [formData, setFormData] = useState({
@@ -41,24 +43,35 @@ export const DignitaryRegistrationForm = ({ onSuccess }: { onSuccess?: () => voi
 
     setLoading(true);
     try {
-      const { error: digError } = await supabase.rpc("register_dignitary" as any, {
-        p_title: formData.title,
-        p_full_name: formData.fullName.trim(),
-        p_office_or_portfolio: formData.officeOrPortfolio.trim(),
-        p_constituency: formData.constituency.trim() || null,
-        p_contact_phone: formData.contactPhone.trim(),
-        p_contact_email: formData.contactEmail.trim() || null,
-        p_protocol_officer_name: formData.protocolOfficerName.trim() || null,
-        p_protocol_officer_phone: formData.protocolOfficerPhone.trim() || null,
-        p_security_detail_count: parseInt(formData.securityDetailCount, 10) || 0,
-        p_special_seating_zone: formData.specialSeatingZone,
-        p_arrival_window: formData.arrivalWindow,
+      const syncResult = await submitWithBackgroundSync({
+        formType: "dignitary_registration",
+        label: "VIP Dignitary Registration",
+        operation: "rpc",
+        target: "register_dignitary",
+        payload: {
+          p_title: formData.title,
+          p_full_name: formData.fullName.trim(),
+          p_office_or_portfolio: formData.officeOrPortfolio.trim(),
+          p_constituency: formData.constituency.trim() || null,
+          p_contact_phone: formData.contactPhone.trim(),
+          p_contact_email: formData.contactEmail.trim() || null,
+          p_protocol_officer_name: formData.protocolOfficerName.trim() || null,
+          p_protocol_officer_phone: formData.protocolOfficerPhone.trim() || null,
+          p_security_detail_count: parseInt(formData.securityDetailCount, 10) || 0,
+          p_special_seating_zone: formData.specialSeatingZone,
+          p_arrival_window: formData.arrivalWindow,
+        },
       });
 
-      if (digError) throw digError;
-
       setSubmitted(true);
-      toast.success(`${formData.title} ${formData.fullName} successfully registered for VIP protocol seating!`);
+      if (syncResult.status === "queued") {
+        toast.success(`${formData.title} ${formData.fullName} queued for background sync!`, {
+          description: "Registration will automatically sync to Supabase when online.",
+        });
+      } else {
+        void queryClient.invalidateQueries({ queryKey: ["all-attendees"] });
+        toast.success(`${formData.title} ${formData.fullName} successfully registered for VIP protocol seating!`);
+      }
       if (onSuccess) onSuccess();
     } catch (err: unknown) {
       console.error("Dignitary registration error:", err);

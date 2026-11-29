@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { supabase } from '@/integrations/supabase/client';
+import { submitWithBackgroundSync } from '@/integrations/supabase/offlineSubmit';
 import { toast } from 'sonner';
 
 export default function ParticipantForm({ viewers, viewerKey, onParticipantSaved }: { viewers: number, viewerKey: string, onParticipantSaved: (name: string) => void }) {
@@ -16,11 +16,18 @@ export default function ParticipantForm({ viewers, viewerKey, onParticipantSaved
     setSaving(true);
     try {
       const payload = { viewer_key: viewerKey || Math.random().toString(), name: name.trim(), contact: contact.trim() || null, location: location.trim() || null };
-      await supabase.from('live_participants').upsert(payload, { onConflict: ['viewer_key'] });
+      const syncResult = await submitWithBackgroundSync({
+        formType: 'live_participant',
+        label: 'Stream Check-in',
+        operation: 'upsert',
+        target: 'live_participants',
+        onConflict: 'viewer_key',
+        payload,
+      });
       localStorage.setItem('chatName', name.trim());
       if (!localStorage.getItem('viewer_key')) localStorage.setItem('viewer_key', payload.viewer_key);
       onParticipantSaved(name.trim());
-      toast.success('Saved');
+      toast.success(syncResult.status === 'queued' ? 'Saved offline — queued to sync' : 'Saved');
     } catch (err: any) {
       console.debug(err);
       toast.error('Failed to save participant');

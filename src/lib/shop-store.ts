@@ -1,4 +1,5 @@
 import { supabase } from "@/integrations/supabase/client";
+import { submitWithBackgroundSync } from "@/integrations/supabase/offlineSubmit";
 import {
   ShopProduct,
   ShopSettings,
@@ -475,11 +476,16 @@ export async function saveShopSettings(
   return { saved: savedRow, syncedToDb };
 }
 
-export async function submitShopOrder(order: ShopOrder): Promise<{ syncedToDb: boolean }> {
+export async function submitShopOrder(order: ShopOrder): Promise<{ syncedToDb: boolean; queued?: boolean }> {
   let syncedToDb = false;
+  let queued = false;
   try {
-    const { error }: any = await withTimeout(
-      supabase.from("shop_orders").insert({
+    const syncResult = await submitWithBackgroundSync({
+      formType: "shop_order",
+      label: `Shop Order (${order.order_number})`,
+      operation: "insert",
+      target: "shop_orders",
+      payload: {
         id: order.id,
         order_number: order.order_number,
         customer_name: order.customer_name,
@@ -496,14 +502,14 @@ export async function submitShopOrder(order: ShopOrder): Promise<{ syncedToDb: b
         payment_confirmed_at: order.payment_confirmed_at || null,
         status: order.status,
         whatsapp_notified: order.whatsapp_notified,
-      })
-    );
-    if (!error) {
-      syncedToDb = true;
-    } else if (!isMissingRelationError(error)) {
-      console.warn("submitShopOrder note:", error.message);
+      },
+    });
+    syncedToDb = syncResult.status === "synced";
+    queued = syncResult.status === "queued";
+  } catch (err: any) {
+    if (!isMissingRelationError(err)) {
+      console.warn("submitShopOrder note:", err?.message || err);
     }
-  } catch {
     syncedToDb = false;
   }
 
@@ -518,7 +524,7 @@ export async function submitShopOrder(order: ShopOrder): Promise<{ syncedToDb: b
   });
   writeLocalJson(LOCAL_STORAGE_KEYS.PRODUCTS, updatedProducts);
 
-  return { syncedToDb };
+  return { syncedToDb, queued };
 }
 
 export const submitConfirmedOrder = submitShopOrder;

@@ -5,6 +5,8 @@ import { supabase } from "@/integrations/supabase/client";
 import { Link } from "react-router-dom";
 import logoWhite from "@/assets/logo-white.webp";
 import { Button } from "@/components/ui/button";
+import PWAInstallButton from "@/components/PWAInstallButton";
+import { prefetchRoute } from "@/utils/routePrefetch";
 
 export const Navbar = () => {
     const [isOpen, setIsOpen] = useState(false);
@@ -64,6 +66,8 @@ export const Navbar = () => {
                                 <Link
                                     key={link.label}
                                     to={link.href}
+                                    onMouseEnter={() => prefetchRoute(link.href)}
+                                    onFocus={() => prefetchRoute(link.href)}
                                     className="text-foreground/80 hover:text-gold font-body text-xs font-semibold uppercase tracking-normal transition-colors whitespace-nowrap shrink-0"
                                 >
                                     {content}
@@ -89,16 +93,21 @@ export const Navbar = () => {
                     })}
                 </div>
 
-                {/* Right Side: Register, Login */}
+                {/* Right Side: Install, Register, Login */}
                 <div className="hidden lg:flex items-center gap-2 shrink-0 z-10">
+                    <PWAInstallButton compact />
                     <Link
                         to="/register"
+                        onMouseEnter={() => prefetchRoute("/register")}
+                        onFocus={() => prefetchRoute("/register")}
                         className="px-4 py-2 bg-gradient-gold text-navy font-bold font-body text-xs rounded-full shadow-gold hover:opacity-90 transition-all whitespace-nowrap"
                     >
                         Register
                     </Link>
                     <Link
                         to="/admin"
+                        onMouseEnter={() => prefetchRoute("/admin")}
+                        onFocus={() => prefetchRoute("/admin")}
                         className="px-4 py-2 border border-gold/40 text-foreground hover:text-gold font-bold font-body text-xs rounded-full transition-all whitespace-nowrap"
                     >
                         Login
@@ -107,8 +116,10 @@ export const Navbar = () => {
 
                 {/* Mobile Menu */}
                 <div className="lg:hidden flex items-center gap-2 ml-auto z-10">
+                    <PWAInstallButton compact />
                     <Link
                         to="/register"
+                        onTouchStart={() => prefetchRoute("/register")}
                         className="px-3 py-1.5 bg-gradient-gold text-navy font-bold font-body text-xs rounded-full shadow-gold"
                     >
                         Register

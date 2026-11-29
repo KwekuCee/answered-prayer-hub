@@ -4,12 +4,14 @@ import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { supabase } from "@/integrations/supabase/client";
+import { submitWithBackgroundSync } from "@/integrations/supabase/offlineSubmit";
 import { toast } from "sonner";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { BIRTHDAY_MONTHS, buildBirthdayDateString, getDaysInBirthdayMonth } from "@/utils/birthday";
 import { formatMemberRegistrationError } from "@/utils/registration";
 
 const MemberRegistrationForm = () => {
+  const queryClient = useQueryClient();
   const { data: inviters = [] } = useQuery({
     queryKey: ["inviters"],
     queryFn: async () => {
@@ -57,20 +59,36 @@ const MemberRegistrationForm = () => {
 
       const birthdayDate = buildBirthdayDateString(form.birthMonth, form.birthDay);
 
-      const { data: memberId, error } = await supabase.rpc("register_member" as any, {
-        p_full_name: form.fullName.trim(),
-        p_phone: form.phone.trim(),
-        p_inviter_id: form.inviterId,
-        p_email: form.email.trim() || null,
-        p_occupation: form.occupation.trim() || null,
-        p_location: form.location.trim() || null,
-        p_date_of_birth: birthdayDate,
-        p_church_id: null,
+      const syncResult = await submitWithBackgroundSync<string>({
+        formType: "member_registration",
+        label: "Member Registration",
+        operation: "rpc",
+        target: "register_member",
+        payload: {
+          p_full_name: form.fullName.trim(),
+          p_phone: form.phone.trim(),
+          p_inviter_id: form.inviterId,
+          p_email: form.email.trim() || null,
+          p_occupation: form.occupation.trim() || null,
+          p_location: form.location.trim() || null,
+          p_date_of_birth: birthdayDate,
+          p_church_id: null,
+        },
       });
-      if (error) throw error;
+
+      if (syncResult.status === "queued") {
+        toast.success("Saved offline! Your registration is queued.", {
+          description: "It will automatically be sent to Supabase once connectivity is restored.",
+        });
+        setForm({ fullName: "", email: "", phone: "", occupation: "", location: "", birthMonth: "", birthDay: "", inviterId: "" });
+        return;
+      }
+
+      void queryClient.invalidateQueries({ queryKey: ["all-attendees"] });
+      void queryClient.invalidateQueries({ queryKey: ["attendees"] });
 
       const { error: emailError } = await supabase.functions.invoke("send-inviter-email", {
-        body: { memberId: String(memberId) },
+        body: { memberId: String(syncResult.data) },
       });
 
       if (emailError) {

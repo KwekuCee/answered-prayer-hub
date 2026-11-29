@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
+import { submitWithBackgroundSync } from "@/integrations/supabase/offlineSubmit";
 import Navbar from "@/components/Navbar";
 import { Loader2, Users, Send, MessageCircle, MapPin, X, HelpCircle, BarChart2 } from "lucide-react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
@@ -101,14 +102,25 @@ const LiveStream = () => {
                 location: finalLocation
             };
 
-            await supabase.from('live_participants').upsert(payload, { onConflict: 'viewer_key' });
+            const syncResult = await submitWithBackgroundSync({
+                formType: 'live_participant',
+                label: 'Live Attendance Check-in',
+                operation: 'upsert',
+                target: 'live_participants',
+                onConflict: 'viewer_key',
+                payload,
+            });
 
             localStorage.setItem("chatName", name);
             localStorage.setItem("chatContact", contact);
             localStorage.setItem("liveStreamJoined", "true");
             setUserName(name);
             setShowOnboarding(false);
-            toast.success("Welcome to the live stream!");
+            toast.success(
+                syncResult.status === "queued"
+                    ? "Attendance queued for sync! Welcome to the live stream."
+                    : "Welcome to the live stream!"
+            );
         } catch (err: any) {
             toast.error("Failed to join. Please try again.");
             console.error(err);
@@ -267,25 +279,33 @@ const LiveStream = () => {
         setNewMessage("");
         setMessages((prev) => upsertChatMessage(prev, optimisticMessage));
 
-        const { data, error } = await supabase
-            .from("live_chats")
-            .insert({
-                user_name: finalName,
-                message: msgToSend,
-            })
-            .select("*")
-            .single();
+        try {
+            const syncResult = await submitWithBackgroundSync<LiveChatMessage[]>({
+                formType: "live_chat",
+                label: "Live Chat Message",
+                operation: "insert",
+                target: "live_chats",
+                selectReturned: true,
+                payload: {
+                    user_name: finalName,
+                    message: msgToSend,
+                },
+            });
 
-        if (error) {
+            if (syncResult.status === "queued") {
+                toast.info("Message queued — it will send automatically once reconnected.");
+                return;
+            }
+
+            const returned = syncResult.data?.[0];
+            if (returned) {
+                setMessages((prev) => upsertChatMessage(prev, returned, tempId));
+            }
+        } catch (error) {
             console.error(error);
             setMessages((prev) => removeChatMessage(prev, tempId));
             setNewMessage(msgToSend);
             toast.error("Failed to send message");
-            return;
-        }
-
-        if (data) {
-            setMessages((prev) => upsertChatMessage(prev, data as LiveChatMessage, tempId));
         }
     };
 
@@ -366,19 +386,30 @@ const LiveStream = () => {
         setUserName(finalName);
         localStorage.setItem("chatName", finalName);
 
-        const qToSend = newQuestion;
+        const qToSend = newQuestion.trim();
         setNewQuestion("");
 
-        const { error } = await supabase.from("live_questions").insert({
-            user_name: finalName,
-            question: qToSend
-        });
+        try {
+            const syncResult = await submitWithBackgroundSync({
+                formType: "live_question",
+                label: "Live Q&A Question",
+                operation: "insert",
+                target: "live_questions",
+                payload: {
+                    user_name: finalName,
+                    question: qToSend,
+                },
+            });
 
-        if (error) {
+            if (syncResult.status === "queued") {
+                toast.success("Question saved & queued for background sync!");
+            } else {
+                toast.success("Question submitted for review!");
+            }
+        } catch (error) {
             console.error(error);
+            setNewQuestion(qToSend);
             toast.error("Failed to submit question");
-        } else {
-            toast.success("Question submitted for review!");
         }
     };
 
