@@ -138,7 +138,13 @@ const Register = () => {
                 </div>
             </main>
 
-            <footer className="py-8 border-t border-border/50 text-center bg-background/50 backdrop-blur-sm z-10 mt-auto">
+            <footer className="py-8 border-t border-border/50 text-center bg-background/50 backdrop-blur-sm z-10 mt-auto space-y-1.5 px-4">
+                <p className="text-xs sm:text-sm text-muted-foreground font-body">
+                    Program Inquiries:{" "}
+                    <a href="mailto:programs@kolebustandsinworship.online" className="text-gold hover:text-gold-light hover:underline transition-colors font-medium">
+                        programs@kolebustandsinworship.online
+                    </a>
+                </p>
                 <p className="text-sm text-muted-foreground font-body font-medium">
                     © {new Date().getFullYear()} Korle Bu Stands in Worship. All rights reserved. | Developed by <a href="https://primehaven.tech" target="_blank" rel="noopener noreferrer" className="text-gold hover:text-gold-light hover:underline transition-colors font-semibold">Prime Haven</a>
                 </p>

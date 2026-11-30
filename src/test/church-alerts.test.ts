@@ -111,5 +111,19 @@ describe("church administrator alert rules", () => {
     expect(batch.subject).toContain("8 new attendees registered by Kofi Boateng");
     expect(batch.html).toContain("8 Attendees Registered");
     expect(batch.text).toContain("8 new attendees were registered under Covenant Chapel by Kofi Boateng");
+
+    const selfInvited = renderChurchAlert(
+      {
+        kind: "attendee_registered",
+        churchName: "Covenant Chapel",
+        adminName: "Pastor Yaw",
+        attendeeName: "Ama Serwaa",
+        inviterName: "Self-Invite",
+      },
+      "https://korlebustandsinworship.org",
+      "https://korlebustandsinworship.org/images/email-logo.webp",
+    );
+    expect(selfInvited.html).toContain("Self-Invite &middot; Covenant Chapel");
+    expect(selfInvited.text).toContain("Ama Serwaa has been registered under Covenant Chapel (Self-Invite)");
   });
 });

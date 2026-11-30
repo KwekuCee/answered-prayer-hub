@@ -46,7 +46,16 @@ const Index = () => {
       </ScrollRevealSection>
 
       {/* Footer */}
-      <footer className="py-10 border-t border-border text-center bg-background">
+      <footer className="py-10 border-t border-border text-center bg-background space-y-2 px-4">
+        <p className="text-sm text-muted-foreground font-body">
+          Program Inquiries:{" "}
+          <a
+            href="mailto:programs@kolebustandsinworship.online"
+            className="text-gold hover:text-gold-light hover:underline transition-colors font-medium"
+          >
+            programs@kolebustandsinworship.online
+          </a>
+        </p>
         <p className="text-sm text-muted-foreground font-body font-medium">
           © {new Date().getFullYear()} Korle Bu Stands in Worship. All rights reserved. | Developed by{" "}
           <a

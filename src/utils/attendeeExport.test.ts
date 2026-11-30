@@ -28,9 +28,22 @@ test("prepareAttendeeExportRows preserves unmasked contact details and church pr
       },
       inviters: { full_name: "Pastor Mensah" },
     },
+    {
+      id: "m-2",
+      full_name: "Kojo Self",
+      phone: "+233201112233",
+      confirmed: true,
+      created_at: "2026-11-28T08:00:00Z",
+      churches: {
+        id: "c-2",
+        name: "CE Korle Bu",
+        is_external: false,
+      },
+      inviters: null,
+    },
   ]);
 
-  assert.equal(rows.length, 1);
+  assert.equal(rows.length, 2);
   assert.equal(rows[0]["Full Name"], "Abena Osei");
   assert.equal(rows[0].Phone, "+233240998877");
   assert.equal(rows[0].Email, "abena@example.com");
@@ -40,6 +53,9 @@ test("prepareAttendeeExportRows preserves unmasked contact details and church pr
   assert.equal(rows[0]["Privacy Mode"], "masked");
   assert.equal(rows[0]["Invited By"], "Pastor Mensah");
   assert.equal(rows[0].Status, "Pending");
+
+  assert.equal(rows[1]["Church Center"], "CE Korle Bu");
+  assert.equal(rows[1]["Invited By"], "Self-Invite");
 });
 
 test("filterExternalChurchAttendees returns only external partner church attendees", () => {

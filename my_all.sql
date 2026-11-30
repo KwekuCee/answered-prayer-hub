@@ -701,8 +701,10 @@ BEGIN
  ELSIF p_church_id IS NOT NULL THEN
   SELECT id INTO chosen_church FROM public.churches WHERE id = p_church_id;
   IF chosen_church IS NULL THEN RAISE EXCEPTION 'Selected church was not found'; END IF;
+  v_inviter_name := 'Self-Invite';
  ELSE
   chosen_church := NULL;
+  v_inviter_name := 'Self-Invite';
  END IF;
 
  IF chosen_church IS NOT NULL THEN
@@ -723,7 +725,7 @@ BEGIN
       'churchName', c.name,
       'adminName', COALESCE(NULLIF(btrim(COALESCE(p.full_name, '')), ''), 'Administrator'),
       'attendeeName', btrim(p_full_name),
-      'inviterName', NULLIF(btrim(COALESCE(v_inviter_name, '')), ''),
+      'inviterName', COALESCE(NULLIF(btrim(COALESCE(v_inviter_name, '')), ''), 'Self-Invite'),
       'attendeeCount', 1
     ))
   FROM auth.users u
@@ -783,8 +785,10 @@ BEGIN
     IF chosen_church IS NULL THEN
       RAISE EXCEPTION 'Selected church was not found';
     END IF;
+    inviter_name := 'Self-Invite';
   ELSE
     chosen_church := NULL;
+    inviter_name := 'Self-Invite';
   END IF;
 
   SELECT id INTO current_program FROM public.programs WHERE is_active LIMIT 1;
@@ -821,7 +825,7 @@ BEGIN
       jsonb_strip_nulls(jsonb_build_object(
         'churchName', c.name,
         'adminName', COALESCE(NULLIF(btrim(COALESCE(p.full_name, '')), ''), 'Administrator'),
-        'inviterName', NULLIF(btrim(COALESCE(inviter_name, '')), ''),
+        'inviterName', COALESCE(NULLIF(btrim(COALESCE(inviter_name, '')), ''), 'Self-Invite'),
         'attendeeCount', array_length(v_ids, 1)
       ))
     FROM auth.users u
@@ -1560,6 +1564,8 @@ BEGIN
     INTO v_inviter_name, v_church_id
     FROM public.inviters i
     WHERE i.id = v_inviter_id;
+  ELSE
+    v_inviter_name := 'Self-Invite';
   END IF;
 
   IF v_church_id IS NULL THEN
@@ -1575,7 +1581,7 @@ BEGIN
       'churchName', c.name,
       'adminName', COALESCE(NULLIF(btrim(COALESCE(p.full_name, '')), ''), 'Administrator'),
       'attendeeName', v_attendee_name,
-      'inviterName', NULLIF(btrim(COALESCE(v_inviter_name, '')), ''),
+      'inviterName', COALESCE(NULLIF(btrim(COALESCE(v_inviter_name, '')), ''), 'Self-Invite'),
       'attendeeCount', 1
     ))
   FROM auth.users u

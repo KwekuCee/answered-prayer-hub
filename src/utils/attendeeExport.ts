@@ -1,3 +1,5 @@
+import { formatInvitedByLabel } from "./registration";
+
 export interface AttendeeExportInput {
   id: string;
   full_name?: string | null;
@@ -71,10 +73,10 @@ export function prepareAttendeeExportRows(attendees: AttendeeExportInput[]): Att
       Location: m.location || "",
       Birthday: formatBirthdayDisplay(m.date_of_birth),
       Category: categoryLabel,
-      "Church Center": church?.name || "Direct Self-Registration",
+      "Church Center": church?.name || "Unassigned Church",
       "Church Type": isExternal ? "External Church" : church?.name ? "Christ Embassy" : "Direct",
       "Privacy Mode": privacyMode,
-      "Invited By": m.inviters?.full_name || "",
+      "Invited By": formatInvitedByLabel(m.inviters?.full_name),
       Status: m.confirmed ? "Confirmed" : "Pending",
       "Registered At": m.created_at || "",
     };

@@ -1,6 +1,7 @@
 import { Church, Inviter, Member, Admin } from "./types";
+import { ADMIN_REGISTER_AUTH_CODE } from "@/utils/adminAuth";
 
-const AUTH_CODE = "100PRAYER";
+const AUTH_CODE = ADMIN_REGISTER_AUTH_CODE;
 
 // Seed data
 const seedChurches: Church[] = [

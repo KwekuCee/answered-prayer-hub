@@ -1,9 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  SELF_INVITE_LABEL,
   SELF_INVITE_VALUE,
   buildChurchOptions,
   filterInvitersByChurch,
+  formatInvitedByLabel,
   formatMemberRegistrationError,
   isSelfInviteSelection,
   resolveMemberRegistrationTarget,
@@ -47,23 +49,26 @@ test("filterInvitersByChurch returns only inviters registered under the selected
   );
 });
 
-test("resolveMemberRegistrationTarget handles self-invite without inviter and enforces inviter for selected church", () => {
+test("resolveMemberRegistrationTarget requires church selection and supports Self-Invite inside Who Invited You", () => {
   assert.equal(isSelfInviteSelection(SELF_INVITE_VALUE), true);
   assert.equal(isSelfInviteSelection("c-1"), false);
 
   const missingChurch = resolveMemberRegistrationTarget("", "");
   assert.equal(missingChurch.ok, false);
 
-  const selfResult = resolveMemberRegistrationTarget(SELF_INVITE_VALUE, "ignored-old-id");
-  assert.deepEqual(selfResult, {
-    ok: true,
-    isSelfInvite: true,
-    churchId: null,
-    inviterId: null,
-  });
+  const invalidChurchSelf = resolveMemberRegistrationTarget(SELF_INVITE_VALUE, SELF_INVITE_VALUE);
+  assert.equal(invalidChurchSelf.ok, false);
 
   const missingInviter = resolveMemberRegistrationTarget("c-1", "");
   assert.equal(missingInviter.ok, false);
+
+  const selfInChurch = resolveMemberRegistrationTarget("c-1", SELF_INVITE_VALUE);
+  assert.deepEqual(selfInChurch, {
+    ok: true,
+    isSelfInvite: true,
+    churchId: "c-1",
+    inviterId: null,
+  });
 
   const valid = resolveMemberRegistrationTarget("c-1", "i-1");
   assert.deepEqual(valid, {
@@ -72,6 +77,13 @@ test("resolveMemberRegistrationTarget handles self-invite without inviter and en
     churchId: "c-1",
     inviterId: "i-1",
   });
+});
+
+test("formatInvitedByLabel defaults missing inviters to Self-Invite", () => {
+  assert.equal(formatInvitedByLabel(null), SELF_INVITE_LABEL);
+  assert.equal(formatInvitedByLabel(""), SELF_INVITE_LABEL);
+  assert.equal(formatInvitedByLabel("   "), SELF_INVITE_LABEL);
+  assert.equal(formatInvitedByLabel("Pastor Mensah"), "Pastor Mensah");
 });
 
 test("formatMemberRegistrationError clarifies members_category_check constraint failure", () => {

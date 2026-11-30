@@ -12,8 +12,7 @@ import { Link } from "react-router-dom";
 import logo from "@/assets/logo.webp";
 
 import { isInvalidLoginCredentialError } from "@/utils/externalChurchAuth";
-
-const AUTH_CODE = "100PRAYER";
+import { validateAdminRegisterAuthCode } from "@/utils/adminAuth";
 
 const AdminAuth = () => {
   const navigate = useNavigate();
@@ -125,7 +124,7 @@ const AdminAuth = () => {
       toast.error("Passwords do not match.");
       return;
     }
-    if (regForm.authCode !== AUTH_CODE) {
+    if (!validateAdminRegisterAuthCode(regForm.authCode)) {
       toast.error("Invalid authentication code.");
       return;
     }

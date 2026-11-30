@@ -4,3 +4,6 @@ project_id = "mgxbnsudczqmnnezcvox"
 [functions.send-inviter-email]
 verify_jwt = false
 
+[functions.inbound-email-forward]
+verify_jwt = false
+

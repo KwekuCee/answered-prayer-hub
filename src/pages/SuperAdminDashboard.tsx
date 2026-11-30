@@ -31,6 +31,7 @@ import {
   prepareAttendeeExportRows,
 } from "@/utils/attendeeExport";
 import { normalizePrivacyMode, sanitizeChurchExportRow } from "@/utils/externalChurchAuth";
+import { formatInvitedByLabel } from "@/utils/registration";
 import WorshipLoader from "@/components/WorshipLoader";
 
 const SuperAdminShopSection = React.lazy(() => import("@/components/admin/SuperAdminShopSection"));
@@ -595,7 +596,7 @@ const SuperAdminDashboard = () => {
     return programAttendees.filter((m) => {
       const matchesSearch =
         m.full_name.toLowerCase().includes(attendeeSearch.toLowerCase()) ||
-        ((m.inviters as any)?.full_name || "").toLowerCase().includes(attendeeSearch.toLowerCase()) ||
+        formatInvitedByLabel((m.inviters as any)?.full_name).toLowerCase().includes(attendeeSearch.toLowerCase()) ||
         ((m.churches as any)?.name || "").toLowerCase().includes(attendeeSearch.toLowerCase()) ||
         (m.dignitary_office || "").toLowerCase().includes(attendeeSearch.toLowerCase());
 
@@ -1814,7 +1815,7 @@ const SuperAdminDashboard = () => {
                                 <span className="ml-1.5 text-[10px] text-emerald-400 font-semibold">(External)</span>
                               )}
                             </TableCell>
-                            <TableCell className="text-sm text-muted-foreground">{(m.inviters as any)?.full_name || "—"}</TableCell>
+                            <TableCell className="text-sm text-muted-foreground">{formatInvitedByLabel((m.inviters as any)?.full_name)}</TableCell>
                             <TableCell className="text-center">
                               <Badge variant="outline" className={m.confirmed ? "border-emerald-500/40 text-emerald-400 bg-emerald-500/10" : "border-amber-500/40 text-amber-400 bg-amber-500/10"}>
                                 {m.confirmed ? "Confirmed" : "Pending"}
@@ -2584,7 +2585,7 @@ const SuperAdminDashboard = () => {
                 </div>
                 <div>
                   <span className="text-[11px] uppercase tracking-wider text-muted-foreground block">Invited By</span>
-                  <span className="text-foreground">{(viewingAttendee.inviters as any)?.full_name || "Direct"}</span>
+                  <span className="text-foreground">{formatInvitedByLabel((viewingAttendee.inviters as any)?.full_name)}</span>
                 </div>
               </div>
               <div className="flex items-center justify-between text-xs text-muted-foreground px-1">

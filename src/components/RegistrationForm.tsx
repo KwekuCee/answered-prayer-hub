@@ -108,7 +108,7 @@ const RegistrationForm = () => {
   const hasNativePicker = supportsNativeContactPicker();
   const isIOS = isIOSDevice();
   const churchOptions = buildChurchOptions(churches, inviters);
-  const isSelfInvite = isSelfInviteSelection(form.churchId);
+  const isSelfInvite = isSelfInviteSelection(form.inviterId);
   const filteredInviters = filterInvitersByChurch(inviters, form.churchId);
 
   const birthdayDays = Array.from(
@@ -737,17 +737,14 @@ const RegistrationForm = () => {
           </div>
         )}
 
-        <div className={`grid grid-cols-1 ${isSelfInvite ? "" : "md:grid-cols-2"} gap-4`}>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <div className="space-y-2">
             <Label htmlFor="church-select">Select Your Church *</Label>
             <Select value={form.churchId} onValueChange={handleChurchChange}>
               <SelectTrigger id="church-select" data-testid="church-select-trigger" aria-label="Select Your Church">
-                <SelectValue placeholder="Choose your church or Self-Invite" />
+                <SelectValue placeholder="Choose your church" />
               </SelectTrigger>
               <SelectContent className="max-h-[300px] bg-card border-border shadow-2xl z-[60]">
-                <SelectItem value={SELF_INVITE_VALUE} className="font-bold text-gold">
-                  Self-Invite
-                </SelectItem>
                 {churchOptions.map((church) => (
                   <SelectItem key={church.id} value={church.id}>
                     {church.name} {church.is_external ? "✦ (External Church)" : ""}
@@ -757,50 +754,43 @@ const RegistrationForm = () => {
             </Select>
           </div>
 
-          {!isSelfInvite && (
-            <div className="space-y-2" data-testid="inviter-field-container">
-              <Label htmlFor="inviter-select">
-                {isBatchMode ? "Who Invited You? (Select Your Name as Inviter) *" : "Who Invited You? *"}
-              </Label>
-              <Select
-                value={form.inviterId}
-                onValueChange={(v) => setForm((p) => ({ ...p, inviterId: v }))}
-                disabled={!form.churchId}
-              >
-                <SelectTrigger id="inviter-select" data-testid="inviter-select-trigger" aria-label="Who Invited You">
-                  <SelectValue
-                    placeholder={
-                      !form.churchId
-                        ? "Select a church first"
-                        : filteredInviters.length === 0
-                          ? "No registered inviters for this church"
-                          : isBatchMode
-                            ? "Select your name from this church"
-                            : "Select your inviter"
-                    }
-                  />
-                </SelectTrigger>
-                <SelectContent className="max-h-[300px] bg-card border-border shadow-2xl z-[60]">
-                  {filteredInviters.length === 0 ? (
-                    <SelectItem value="__none__" disabled>
-                      No registered inviters for this church yet
-                    </SelectItem>
-                  ) : (
-                    filteredInviters.map((inv) => (
-                      <SelectItem key={inv.id} value={inv.id}>
-                        {inv.full_name}
-                      </SelectItem>
-                    ))
-                  )}
-                </SelectContent>
-              </Select>
-              {form.churchId && filteredInviters.length === 0 && (
-                <p className="text-xs text-muted-foreground">
-                  No invitee leaders have registered for this church yet. Choose Self-Invite if registering directly.
-                </p>
-              )}
-            </div>
-          )}
+          <div className="space-y-2" data-testid="inviter-field-container">
+            <Label htmlFor="inviter-select">
+              {isBatchMode ? "Who Invited You? (Select Your Name or Self-Invite) *" : "Who Invited You? *"}
+            </Label>
+            <Select
+              value={form.inviterId}
+              onValueChange={(v) => setForm((p) => ({ ...p, inviterId: v }))}
+              disabled={!form.churchId}
+            >
+              <SelectTrigger id="inviter-select" data-testid="inviter-select-trigger" aria-label="Who Invited You">
+                <SelectValue
+                  placeholder={
+                    !form.churchId
+                      ? "Select a church first"
+                      : isBatchMode
+                        ? "Select your name or Self-Invite"
+                        : "Select who invited you or Self-Invite"
+                  }
+                />
+              </SelectTrigger>
+              <SelectContent className="max-h-[300px] bg-card border-border shadow-2xl z-[60]">
+                <SelectItem value={SELF_INVITE_VALUE} className="font-bold text-gold" data-testid="self-invite-option">
+                  Self-Invite
+                </SelectItem>
+                {filteredInviters.map((inv) => (
+                  <SelectItem key={inv.id} value={inv.id}>
+                    {inv.full_name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            {form.churchId && filteredInviters.length === 0 && (
+              <p className="text-xs text-muted-foreground">
+                No invitee leaders have registered for this church yet — choose Self-Invite above.
+              </p>
+            )}
+          </div>
         </div>
 
         <Button

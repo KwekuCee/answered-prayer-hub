@@ -1,4 +1,5 @@
 export const SELF_INVITE_VALUE = "self";
+export const SELF_INVITE_LABEL = "Self-Invite";
 
 export interface PublicChurchOption {
   id: string;
@@ -13,8 +14,13 @@ export interface PublicInviterOption {
   church_name?: string | null;
 }
 
-export function isSelfInviteSelection(churchId: string): boolean {
-  return churchId === SELF_INVITE_VALUE;
+export function isSelfInviteSelection(inviterOrValue: string): boolean {
+  return inviterOrValue === SELF_INVITE_VALUE;
+}
+
+export function formatInvitedByLabel(inviterName?: string | null): string {
+  const cleaned = typeof inviterName === "string" ? inviterName.trim() : "";
+  return cleaned || SELF_INVITE_LABEL;
 }
 
 export function buildChurchOptions(
@@ -49,7 +55,7 @@ export function filterInvitersByChurch(
   inviters: PublicInviterOption[],
   churchId: string,
 ): PublicInviterOption[] {
-  if (!churchId || isSelfInviteSelection(churchId)) {
+  if (!churchId || churchId === SELF_INVITE_VALUE) {
     return [];
   }
   return (inviters || []).filter((inv) => inv.church_id === churchId);
@@ -57,32 +63,32 @@ export function filterInvitersByChurch(
 
 export type MemberRegistrationTargetResult =
   | { ok: false; error: string }
-  | { ok: true; isSelfInvite: boolean; churchId: string | null; inviterId: string | null };
+  | { ok: true; isSelfInvite: boolean; churchId: string; inviterId: string | null };
 
 export function resolveMemberRegistrationTarget(
   churchId: string,
   inviterId: string,
 ): MemberRegistrationTargetResult {
-  if (!churchId) {
+  if (!churchId || churchId === SELF_INVITE_VALUE) {
     return {
       ok: false,
-      error: "Please select your church or choose Self-Invite.",
-    };
-  }
-
-  if (isSelfInviteSelection(churchId)) {
-    return {
-      ok: true,
-      isSelfInvite: true,
-      churchId: null,
-      inviterId: null,
+      error: "Please select your church.",
     };
   }
 
   if (!inviterId) {
     return {
       ok: false,
-      error: "Please select who invited you from the selected church.",
+      error: "Please select who invited you or choose Self-Invite.",
+    };
+  }
+
+  if (isSelfInviteSelection(inviterId)) {
+    return {
+      ok: true,
+      isSelfInvite: true,
+      churchId,
+      inviterId: null,
     };
   }
 

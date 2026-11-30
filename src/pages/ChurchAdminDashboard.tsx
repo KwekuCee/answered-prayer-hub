@@ -21,6 +21,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { NotificationsMenu } from "@/components/NotificationsMenu";
 import { buildCsvContent, prepareAttendeeExportRows } from "@/utils/attendeeExport";
 import { normalizePrivacyMode } from "@/utils/externalChurchAuth";
+import { formatInvitedByLabel } from "@/utils/registration";
 import WorshipLoader from "@/components/WorshipLoader";
 
 type AttendeeFilter = "all" | "confirmed" | "pending";
@@ -244,7 +245,7 @@ const ChurchAdminDashboard = () => {
     return programAttendees.filter((m) => {
       const matchesSearch =
         m.full_name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        ((m.inviters as any)?.full_name || "").toLowerCase().includes(searchTerm.toLowerCase()) ||
+        formatInvitedByLabel((m.inviters as any)?.full_name).toLowerCase().includes(searchTerm.toLowerCase()) ||
         (m.phone || "").includes(searchTerm);
 
       const matchesStatus =
@@ -964,7 +965,7 @@ const ChurchAdminDashboard = () => {
                         <TableRow key={m.id} className="hover:bg-zinc-900/50 border-b border-border/40">
                           <TableCell className="font-semibold text-foreground text-sm">{m.full_name}</TableCell>
                           <TableCell className="text-sm text-foreground font-mono">{m.phone || "—"}</TableCell>
-                          <TableCell className="text-sm text-muted-foreground">{(m.inviters as any)?.full_name || "—"}</TableCell>
+                          <TableCell className="text-sm text-muted-foreground">{formatInvitedByLabel((m.inviters as any)?.full_name)}</TableCell>
                           <TableCell className="text-xs text-muted-foreground">{m.created_at.split("T")[0]}</TableCell>
                           <TableCell className="text-center">
                             <Badge variant="outline" className={m.confirmed ? "border-emerald-500/40 text-emerald-400 bg-emerald-500/10" : "border-amber-500/40 text-amber-400 bg-amber-500/10"}>
@@ -1079,7 +1080,7 @@ const ChurchAdminDashboard = () => {
                 <Select value={editingAttendee.inviter_id} onValueChange={(val) => setEditingAttendee((p: any) => ({ ...p, inviter_id: val }))}>
                   <SelectTrigger className="bg-zinc-900 border-border/60"><SelectValue placeholder="Select inviter" /></SelectTrigger>
                   <SelectContent className="bg-zinc-950 border-gold/30">
-                    <SelectItem value="none">No Inviter</SelectItem>
+                    <SelectItem value="none">Self-Invite</SelectItem>
                     {inviters.map(inv => (
                       <SelectItem key={inv.id} value={inv.id}>{inv.full_name}</SelectItem>
                     ))}
@@ -1134,7 +1135,7 @@ const ChurchAdminDashboard = () => {
               <Select value={newAttendee.inviter_id} onValueChange={(val) => setNewAttendee((p: any) => ({ ...p, inviter_id: val }))}>
                 <SelectTrigger className="bg-zinc-900 border-border/60"><SelectValue placeholder="Select inviter" /></SelectTrigger>
                 <SelectContent className="bg-zinc-950 border-gold/30">
-                  <SelectItem value="none">No Inviter</SelectItem>
+                  <SelectItem value="none">Self-Invite</SelectItem>
                   {inviters.map(inv => (
                     <SelectItem key={inv.id} value={inv.id}>{inv.full_name}</SelectItem>
                   ))}

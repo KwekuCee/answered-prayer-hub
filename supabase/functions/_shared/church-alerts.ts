@@ -72,6 +72,13 @@ export function renderChurchAlert(alert: ChurchAlert, siteUrl: string, logoUrl: 
   let rawSubject = `${alert.churchName}: New inviter registered (${alert.inviterName ?? "Inviter"})`;
   let detail = `${alert.inviterName ?? "An inviter"} has registered under ${alert.churchName}. Log in to your church dashboard to view inviter details.`;
 
+  const isSelfInvite = alert.inviterName?.trim().toLowerCase() === "self-invite";
+  const inviterSuffix = alert.inviterName
+    ? isSelfInvite
+      ? " (Self-Invite)"
+      : ` by ${alert.inviterName}`
+    : "";
+
   if (isDaily) {
     kicker = "End-of-Day Attendance Report";
     title = "Daily Attendee Summary";
@@ -80,18 +87,29 @@ export function renderChurchAlert(alert: ChurchAlert, siteUrl: string, logoUrl: 
   } else if (isBatchAttendee) {
     kicker = "New Attendee List Submitted";
     title = `${count} New Attendees Registered`;
-    rawSubject = `${alert.churchName}: ${count} new attendees registered${alert.inviterName ? ` by ${alert.inviterName}` : ""}`;
-    detail = `${count} new attendees were registered under ${alert.churchName}${alert.inviterName ? ` by ${alert.inviterName}` : ""}. Log in to your church portal to review who has been registered.`;
+    rawSubject = `${alert.churchName}: ${count} new attendees registered${inviterSuffix}`;
+    detail = `${count} new attendees were registered under ${alert.churchName}${inviterSuffix}. Log in to your church portal to review who has been registered.`;
   } else if (isAttendee) {
     const attendeeLabel = alert.attendeeName?.trim() || "A new attendee";
     kicker = "New Attendee Registration";
     title = "A New Attendee Has Registered";
     rawSubject = `${alert.churchName}: New attendee registered (${attendeeLabel})`;
-    detail = `${attendeeLabel} has been registered under ${alert.churchName}${alert.inviterName ? ` by ${alert.inviterName}` : ""}. Log in to your church portal to see who has registered.`;
+    detail = `${attendeeLabel} has been registered under ${alert.churchName}${inviterSuffix}. Log in to your church portal to see who has registered.`;
   }
 
   const subject = rawSubject.replace(/[\r\n]/g, " ").slice(0, 200);
   const t = emailTheme;
+
+  const inviterCardPrefix = alert.inviterName
+    ? isSelfInvite
+      ? "Self-Invite &middot; "
+      : `Invited by ${e(alert.inviterName)} &middot; `
+    : "";
+  const batchCardPrefix = alert.inviterName
+    ? isSelfInvite
+      ? "Self-Invite &middot; "
+      : `Submitted by ${e(alert.inviterName)} &middot; `
+    : "";
 
   let cardHtml: string;
   if (isDaily) {
@@ -110,7 +128,7 @@ export function renderChurchAlert(alert: ChurchAlert, siteUrl: string, logoUrl: 
                       <td style="padding:20px 22px;">
                         <p style="margin:0 0 4px;font-size:11px;letter-spacing:0.14em;text-transform:uppercase;color:${t.goldLight};">New Attendee Batch</p>
                         <p style="margin:0;font-size:22px;font-weight:700;color:${t.gold};">${e(count)} Attendees Registered</p>
-                        <p style="margin:6px 0 0;font-size:13px;color:${t.muted};">${alert.inviterName ? `Submitted by ${e(alert.inviterName)} &middot; ` : ""}${e(alert.churchName)}</p>
+                        <p style="margin:6px 0 0;font-size:13px;color:${t.muted};">${batchCardPrefix}${e(alert.churchName)}</p>
                       </td>
                     </tr>
                   </table>`;
@@ -120,7 +138,7 @@ export function renderChurchAlert(alert: ChurchAlert, siteUrl: string, logoUrl: 
                       <td style="padding:18px 22px;">
                         <p style="margin:0 0 4px;font-size:11px;letter-spacing:0.14em;text-transform:uppercase;color:${t.goldLight};">Registered Attendee</p>
                         <p style="margin:0;font-size:18px;font-weight:700;color:${t.text};">${e(alert.attendeeName || "New Attendee")}</p>
-                        <p style="margin:6px 0 0;font-size:13px;color:${t.muted};">${alert.inviterName ? `Invited by ${e(alert.inviterName)} &middot; ` : ""}${e(alert.churchName)}</p>
+                        <p style="margin:6px 0 0;font-size:13px;color:${t.muted};">${inviterCardPrefix}${e(alert.churchName)}</p>
                       </td>
                     </tr>
                   </table>`;

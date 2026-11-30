@@ -1,6 +1,11 @@
 import { serve } from "https://deno.land/std@0.190.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.98.0";
 import { renderChurchAlert } from "../_shared/church-alerts.ts";
+import {
+  DEFAULT_FORWARD_TO_EMAIL,
+  DEFAULT_PROGRAMS_EMAIL,
+  expandProgramForwardRecipients,
+} from "../_shared/email-forwarding.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -74,6 +79,10 @@ async function drainPendingChurchAlertsFallback(
         logoUrl,
       );
 
+      const programsEmail = Deno.env.get("PROGRAMS_EMAIL") || DEFAULT_PROGRAMS_EMAIL;
+      const forwardToEmail = Deno.env.get("PROGRAMS_FORWARD_EMAIL") || DEFAULT_FORWARD_TO_EMAIL;
+      const toRecipients = expandProgramForwardRecipients([job.recipient_email], programsEmail, forwardToEmail);
+
       const res = await fetch("https://api.resend.com/emails", {
         method: "POST",
         headers: {
@@ -81,7 +90,7 @@ async function drainPendingChurchAlertsFallback(
           "Content-Type": "application/json",
           "Idempotency-Key": String(job.event_key),
         },
-        body: JSON.stringify({ from: sender, to: [job.recipient_email], ...email }),
+        body: JSON.stringify({ from: sender, to: toRecipients, reply_to: [programsEmail], ...email }),
         signal: AbortSignal.timeout(12_000),
       });
 
@@ -282,6 +291,9 @@ serve(async (req) => {
         }
 
         try {
+          const programsEmail = Deno.env.get("PROGRAMS_EMAIL") || DEFAULT_PROGRAMS_EMAIL;
+          const forwardToEmail = Deno.env.get("PROGRAMS_FORWARD_EMAIL") || DEFAULT_FORWARD_TO_EMAIL;
+          const toRecipients = expandProgramForwardRecipients([inviter.email], programsEmail, forwardToEmail);
           const resendResponse = await fetch("https://api.resend.com/emails", {
             method: "POST",
             headers: {
@@ -290,7 +302,8 @@ serve(async (req) => {
             },
             body: JSON.stringify({
               from: RESEND_FROM_EMAIL,
-              to: [inviter.email],
+              to: toRecipients,
+              reply_to: [programsEmail],
               subject,
               html,
             }),

@@ -2,6 +2,11 @@ import { createClient } from "npm:@supabase/supabase-js@2";
 import { corsHeaders } from "npm:@supabase/supabase-js@2/cors";
 import { z } from "npm:zod@3";
 import { renderChurchAlert } from "../_shared/church-alerts.ts";
+import {
+  DEFAULT_FORWARD_TO_EMAIL,
+  DEFAULT_PROGRAMS_EMAIL,
+  expandProgramForwardRecipients,
+} from "../_shared/email-forwarding.ts";
 
 const BodySchema = z.union([
   z.object({ action: z.enum(["drain", "daily"]) }).strict(),
@@ -87,12 +92,15 @@ Deno.serve(async req => {
           throw new Error("Daily summary data missing");
         }
         const email = renderChurchAlert({ ...payload, kind: job.kind }, siteUrl, logoUrl);
+        const programsEmail = Deno.env.get("PROGRAMS_EMAIL") || DEFAULT_PROGRAMS_EMAIL;
+        const forwardToEmail = Deno.env.get("PROGRAMS_FORWARD_EMAIL") || DEFAULT_FORWARD_TO_EMAIL;
+        const toRecipients = expandProgramForwardRecipients([job.recipient_email], programsEmail, forwardToEmail);
         const response = await fetch("https://api.resend.com/emails", {
           method: "POST", headers: {
             Authorization: `Bearer ${resendKey}`, "Content-Type": "application/json",
             "Idempotency-Key": job.event_key,
           },
-          body: JSON.stringify({ from: sender, to: [job.recipient_email], ...email }),
+          body: JSON.stringify({ from: sender, to: toRecipients, reply_to: [programsEmail], ...email }),
           signal: AbortSignal.timeout(12_000),
         });
         if (!response.ok) {
