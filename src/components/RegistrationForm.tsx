@@ -13,6 +13,12 @@ import { QRCodeCanvas } from "qrcode.react";
 import { BookUser, CheckCircle2, ClipboardPaste, Download, FileUp, Plus, Smartphone, Trash2, Users, X } from "lucide-react";
 import { BIRTHDAY_MONTHS, buildBirthdayDateString, getDaysInBirthdayMonth } from "@/utils/birthday";
 import {
+  fetchPublicChurchesWithCache,
+  fetchPublicInvitersWithCache,
+  getCachedPublicChurches,
+  getCachedPublicInviters,
+} from "@/utils/publicDirectoryCache";
+import {
   SELF_INVITE_VALUE,
   buildChurchOptions,
   filterInvitersByChurch,
@@ -58,32 +64,24 @@ const RegistrationForm = () => {
 
   const { data: churches = [] } = useQuery<PublicChurchOption[]>({
     queryKey: ["churches-list"],
-    queryFn: async () => {
-      try {
-        const { data, error } = await supabase.rpc("list_public_churches" as any);
-        if (error) throw error;
-        return (data as PublicChurchOption[]) || [];
-      } catch {
-        return [];
-      }
+    initialData: () => {
+      const cached = getCachedPublicChurches();
+      return cached.length > 0 ? cached : undefined;
     },
+    initialDataUpdatedAt: 0,
+    queryFn: () =>
+      fetchPublicChurchesWithCache((fnName) => (rawSupabase as any).rpc(fnName)),
   });
 
   const { data: inviters = [] } = useQuery<PublicInviterOption[]>({
     queryKey: ["inviters"],
-    queryFn: async () => {
-      try {
-        const { data } = await supabase.rpc("list_public_inviters" as any);
-        return ((data as any[]) || []).map((i) => ({
-          id: String(i.id),
-          full_name: String(i.full_name),
-          church_id: i.church_id ? String(i.church_id) : null,
-          church_name: i.church_name ? String(i.church_name) : null,
-        }));
-      } catch {
-        return [];
-      }
+    initialData: () => {
+      const cached = getCachedPublicInviters();
+      return cached.length > 0 ? cached : undefined;
     },
+    initialDataUpdatedAt: 0,
+    queryFn: () =>
+      fetchPublicInvitersWithCache((fnName) => (rawSupabase as any).rpc(fnName)),
   });
 
   const [form, setForm] = useState({

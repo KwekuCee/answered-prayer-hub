@@ -20,6 +20,7 @@ import {
 
 export interface SyncCompletionPayload {
   type: "KSW_SYNC_COMPLETED" | "KSW_QUEUE_UPDATED";
+  batchId?: string;
   syncedCount?: number;
   syncedFormTypes?: string[];
   syncedLabels?: string[];
@@ -89,6 +90,7 @@ export async function triggerBackgroundSyncFlush(): Promise<SyncReplaySummary | 
   if (summary.syncedIds.length > 0 || summary.droppedIds.length > 0) {
     const payload: SyncCompletionPayload = {
       type: "KSW_SYNC_COMPLETED",
+      batchId: summary.batchId,
       syncedCount: summary.syncedIds.length,
       syncedFormTypes: summary.syncedFormTypes,
       syncedLabels: summary.syncedLabels,

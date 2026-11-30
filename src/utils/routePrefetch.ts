@@ -1,4 +1,11 @@
+import { rawSupabase } from "@/integrations/supabase/client";
+import {
+  fetchPublicChurchesWithCache,
+  fetchPublicInvitersWithCache,
+} from "@/utils/publicDirectoryCache";
+
 const prefetched = new Set<string>();
+let directoryWarmed = false;
 
 const ROUTE_PREFETCHERS: Record<string, () => Promise<unknown>> = {
   "/register": () => import("@/pages/Register"),
@@ -10,8 +17,23 @@ const ROUTE_PREFETCHERS: Record<string, () => Promise<unknown>> = {
   "/admin": () => import("@/pages/AdminAuth"),
 };
 
+function warmPublicRegistrationDirectory(): void {
+  if (directoryWarmed) return;
+  if (typeof navigator !== "undefined" && navigator.onLine === false) return;
+  directoryWarmed = true;
+  const callRpc = (fnName: "list_public_churches" | "list_public_inviters") =>
+    (rawSupabase as any).rpc(fnName);
+  void Promise.allSettled([
+    fetchPublicChurchesWithCache(callRpc),
+    fetchPublicInvitersWithCache(callRpc),
+  ]);
+}
+
 export function prefetchRoute(path: string): void {
   const normalized = path.split("#")[0] || "/";
+  if (normalized === "/register") {
+    warmPublicRegistrationDirectory();
+  }
   if (prefetched.has(normalized)) return;
   const loader = ROUTE_PREFETCHERS[normalized];
   if (!loader) return;
@@ -29,6 +51,7 @@ export function scheduleIdleRoutePrefetch(): () => void {
     // Respect user Save-Data preferences
     const conn = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection;
     if (conn?.saveData) return;
+    warmPublicRegistrationDirectory();
     priorityPaths.forEach((p, idx) => {
       window.setTimeout(() => prefetchRoute(p), idx * 180);
     });

@@ -1,6 +1,11 @@
 import {
+  buildFallbackSingleMemberPayloads,
+  buildInviterEmailWakeupSpec,
   buildSupabaseRequestSpec,
   classifySyncHttpStatus,
+  createSyncBatchId,
+  extractInsertedMemberIdsFromRpcResponse,
+  isMissingBatchRpcHttpFailure,
   type QueuedSubmission,
 } from "./offlineSyncQueue";
 
@@ -11,6 +16,7 @@ export const KSW_SYNC_TAG = "ksw-form-sync";
 export const KSW_SYNC_CHANNEL = "ksw-sync-events";
 
 export interface SyncReplaySummary {
+  batchId: string;
   syncedIds: string[];
   syncedFormTypes: string[];
   syncedLabels: string[];
@@ -133,10 +139,66 @@ async function runWithLock<T>(fn: () => Promise<T>): Promise<T> {
   return fn();
 }
 
+async function wakeInviterEmailForSyncedMembers(
+  fetchImpl: typeof fetch,
+  item: QueuedSubmission,
+  target: string,
+  responseData: unknown,
+): Promise<void> {
+  const memberIds = extractInsertedMemberIdsFromRpcResponse(target, responseData);
+  const spec = buildInviterEmailWakeupSpec(
+    item.supabaseUrl,
+    item.supabaseAnonKey,
+    memberIds,
+  );
+  if (!spec) return;
+
+  await fetchImpl(spec.url, {
+    method: spec.method,
+    headers: spec.headers,
+    body: spec.body,
+  }).catch(() => {});
+}
+
+async function replayBatchFallback(
+  fetchImpl: typeof fetch,
+  item: QueuedSubmission,
+): Promise<{ status: number; memberIds: string[]; errorText?: string }> {
+  const singlePayloads = buildFallbackSingleMemberPayloads(item.payload);
+  if (singlePayloads.length === 0) {
+    return { status: 400, memberIds: [], errorText: "No valid contacts in queued batch." };
+  }
+
+  const memberIds: string[] = [];
+  for (const singlePayload of singlePayloads) {
+    const singleSpec = buildSupabaseRequestSpec({
+      ...item,
+      operation: "rpc",
+      target: "register_member",
+      payload: singlePayload,
+    });
+    const res = await fetchImpl(singleSpec.url, {
+      method: singleSpec.method,
+      headers: singleSpec.headers,
+      body: singleSpec.body,
+    });
+    if (!res.ok) {
+      const errorText = await res.text().catch(() => `HTTP ${res.status}`);
+      return { status: res.status, memberIds, errorText };
+    }
+    const parsed = await res.clone().json().catch(() => null);
+    if (typeof parsed === "string" && parsed.trim()) {
+      memberIds.push(parsed.trim());
+    }
+  }
+  return { status: 200, memberIds };
+}
+
 export async function replayQueuedSubmissions(
   fetchImpl: typeof fetch = fetch,
 ): Promise<SyncReplaySummary> {
   return runWithLock(async () => {
+    const batchId = createSyncBatchId();
     const items = await getQueuedSyncSubmissions();
     const syncedIds: string[] = [];
     const syncedFormTypes: string[] = [];
@@ -152,17 +214,55 @@ export async function replayQueuedSubmissions(
           body: spec.body,
         });
 
-        const decision = classifySyncHttpStatus(response.status, item.attempts);
+        let decision = classifySyncHttpStatus(response.status, item.attempts);
+        let parsedJson: unknown = null;
+        let errText = `HTTP ${response.status}`;
+
+        if (decision === "success") {
+          if (
+            item.operation === "rpc" &&
+            (item.target === "register_member" || item.target === "register_members_batch")
+          ) {
+            parsedJson = await response.clone().json().catch(() => null);
+          }
+        } else {
+          errText = await response.text().catch(() => `HTTP ${response.status}`);
+          if (
+            item.operation === "rpc" &&
+            item.target === "register_members_batch" &&
+            isMissingBatchRpcHttpFailure(response.status, errText)
+          ) {
+            const fallback = await replayBatchFallback(fetchImpl, item);
+            decision = classifySyncHttpStatus(fallback.status, item.attempts);
+            if (decision === "success") {
+              parsedJson = { memberIds: fallback.memberIds };
+            } else if (fallback.errorText) {
+              errText = fallback.errorText;
+            }
+          }
+        }
+
         if (decision === "success") {
           await removeQueuedSyncSubmission(item.id);
           syncedIds.push(item.id);
           syncedFormTypes.push(item.formType);
           syncedLabels.push(item.label);
+
+          if (
+            item.operation === "rpc" &&
+            (item.target === "register_member" || item.target === "register_members_batch")
+          ) {
+            void wakeInviterEmailForSyncedMembers(
+              fetchImpl,
+              item,
+              item.target,
+              parsedJson,
+            );
+          }
         } else if (decision === "drop_permanent") {
           await removeQueuedSyncSubmission(item.id);
           droppedIds.push(item.id);
         } else {
-          const errText = await response.text().catch(() => `HTTP ${response.status}`);
           await updateQueuedSyncSubmission({
             ...item,
             attempts: item.attempts + 1,
@@ -181,6 +281,7 @@ export async function replayQueuedSubmissions(
 
     const remainingCount = await getQueuedSyncCount();
     return {
+      batchId,
       syncedIds,
       syncedFormTypes,
       syncedLabels,

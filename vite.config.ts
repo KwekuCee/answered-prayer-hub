@@ -97,7 +97,7 @@ export default defineConfig(({ mode }) => {
         filename: "sw.ts",
         injectManifest: {
           maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
-          globPatterns: ["**/*.{js,css,html,ico,png,svg,woff,woff2,jpg,jpeg}"],
+          globPatterns: ["**/*.{js,css,html,ico,png,svg,woff,woff2,jpg,jpeg,webp}"],
           globIgnores: [
             "**/version.json",
             "**/KSWVENUE_e411344e.jpeg",
@@ -107,7 +107,8 @@ export default defineConfig(({ mode }) => {
           ],
         },
         devOptions: {
-          enabled: false,
+          enabled: true,
+          type: "module",
         },
       }),
     ].filter(Boolean),

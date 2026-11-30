@@ -195,3 +195,210 @@ export function createQueuedSubmission(
     lastError: null,
   };
 }
+
+export type SupabaseRequestStrategy =
+  | "public_read_rpc"
+  | "public_read_get"
+  | "client_queue_managed"
+  | "workbox_background_sync"
+  | "network_only";
+
+const PUBLIC_READ_RPC_NAMES = new Set([
+  "list_public_churches",
+  "list_public_inviters",
+  "list_public_churches_directory",
+]);
+
+const CLIENT_MANAGED_RPC_NAMES = new Set([
+  "register_member",
+  "register_members_batch",
+  "register_dignitary",
+  "register_special_choir",
+]);
+
+const CLIENT_MANAGED_TABLE_NAMES = new Set([
+  "testimonials",
+  "prayer_points",
+  "prayer_wall",
+  "live_questions",
+  "live_chat_messages",
+  "live_participants",
+  "shop_orders",
+]);
+
+const PUBLIC_READ_TABLE_NAMES = new Set([
+  "testimonials",
+  "resources",
+  "programs",
+  "prayer_points",
+  "prayer_wall",
+  "churches",
+  "bus_points",
+  "live_stream_settings",
+  "shop_products",
+  "shop_settings",
+]);
+
+export function classifySupabaseRequest(
+  pathname: string,
+  method = "GET",
+): SupabaseRequestStrategy {
+  const upperMethod = method.toUpperCase();
+  const normalizedPath = pathname.replace(/\/+$/, "");
+
+  if (/\/(?:auth|functions)\/v1\//i.test(normalizedPath)) {
+    return "network_only";
+  }
+
+  const rpcMatch = normalizedPath.match(/\/rest\/v1\/rpc\/([^/?#]+)$/i);
+  if (rpcMatch) {
+    const rpcName = decodeURIComponent(rpcMatch[1]).toLowerCase();
+    if (PUBLIC_READ_RPC_NAMES.has(rpcName)) {
+      return "public_read_rpc";
+    }
+    if (CLIENT_MANAGED_RPC_NAMES.has(rpcName)) {
+      return "client_queue_managed";
+    }
+    if (upperMethod === "POST" && /^(?:list_|get_)/i.test(rpcName)) {
+      return "network_only";
+    }
+    if (upperMethod === "POST" && /^verify_/i.test(rpcName)) {
+      return "network_only";
+    }
+    return upperMethod === "POST" ? "workbox_background_sync" : "network_only";
+  }
+
+  const tableMatch = normalizedPath.match(/\/rest\/v1\/([^/?#]+)$/i);
+  if (tableMatch) {
+    const tableName = decodeURIComponent(tableMatch[1]).toLowerCase();
+    if (upperMethod === "GET") {
+      return PUBLIC_READ_TABLE_NAMES.has(tableName) ? "public_read_get" : "network_only";
+    }
+    if (upperMethod === "POST" || upperMethod === "PATCH" || upperMethod === "PUT") {
+      if (CLIENT_MANAGED_TABLE_NAMES.has(tableName)) {
+        return "client_queue_managed";
+      }
+      return upperMethod === "POST" ? "workbox_background_sync" : "network_only";
+    }
+  }
+
+  return "network_only";
+}
+
+export function isSupabaseHostname(hostname: string): boolean {
+  const lower = hostname.toLowerCase();
+  return lower.endsWith(".supabase.co") || lower.endsWith(".supabase.in");
+}
+
+export function extractInsertedMemberIdsFromRpcResponse(
+  target: string,
+  responseData: unknown,
+): string[] {
+  const normalizedTarget = target.trim().toLowerCase();
+  if (normalizedTarget === "register_member") {
+    if (typeof responseData === "string" && responseData.trim()) {
+      return [responseData.trim()];
+    }
+    return [];
+  }
+
+  if (normalizedTarget === "register_members_batch") {
+    if (
+      responseData &&
+      typeof responseData === "object" &&
+      "memberIds" in responseData &&
+      Array.isArray((responseData as { memberIds?: unknown }).memberIds)
+    ) {
+      return (responseData as { memberIds: unknown[] }).memberIds
+        .map((id) => (typeof id === "string" ? id.trim() : ""))
+        .filter(Boolean);
+    }
+    return [];
+  }
+
+  return [];
+}
+
+export function isMissingBatchRpcHttpFailure(
+  status: number,
+  responseText: string,
+): boolean {
+  if (status !== 404 && status !== 400) return false;
+  return (
+    /PGRST202|42883/i.test(responseText) ||
+    (/register_members_batch/i.test(responseText) &&
+      /could not find|does not exist/i.test(responseText))
+  );
+}
+
+export function buildFallbackSingleMemberPayloads(
+  batchPayload: Record<string, unknown>,
+): Array<Record<string, unknown>> {
+  const contactsRaw = Array.isArray(batchPayload.p_contacts)
+    ? batchPayload.p_contacts
+    : [];
+  const inviterId =
+    typeof batchPayload.p_inviter_id === "string" && batchPayload.p_inviter_id.trim()
+      ? batchPayload.p_inviter_id.trim()
+      : null;
+  const churchId =
+    typeof batchPayload.p_church_id === "string" && batchPayload.p_church_id.trim()
+      ? batchPayload.p_church_id.trim()
+      : null;
+
+  const payloads: Array<Record<string, unknown>> = [];
+  for (const contact of contactsRaw) {
+    if (!contact || typeof contact !== "object") continue;
+    const rec = contact as Record<string, unknown>;
+    const fullName = typeof rec.fullName === "string" ? rec.fullName.trim() : "";
+    const phone = typeof rec.phone === "string" ? rec.phone.trim() : "";
+    if (!fullName || !phone) continue;
+    payloads.push({
+      p_full_name: fullName,
+      p_phone: phone,
+      p_inviter_id: inviterId,
+      p_email: null,
+      p_occupation: null,
+      p_location: null,
+      p_date_of_birth: null,
+      p_church_id: churchId,
+    });
+  }
+  return payloads;
+}
+
+export function buildInviterEmailWakeupSpec(
+  supabaseUrl: string,
+  supabaseAnonKey: string,
+  memberIds: string[],
+): { url: string; method: "POST"; headers: Record<string, string>; body: string } | null {
+  const cleanIds = Array.from(new Set(memberIds.map((id) => id.trim()).filter(Boolean)));
+  if (cleanIds.length === 0) return null;
+
+  const baseUrl = sanitizeBaseUrl(supabaseUrl);
+  if (!baseUrl || baseUrl.includes("placeholder.supabase.co")) return null;
+
+  const body =
+    cleanIds.length === 1
+      ? JSON.stringify({ memberId: cleanIds[0] })
+      : JSON.stringify({ memberIds: cleanIds });
+
+  return {
+    url: `${baseUrl}/functions/v1/send-inviter-email`,
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      apikey: supabaseAnonKey,
+      Authorization: `Bearer ${supabaseAnonKey}`,
+    },
+    body,
+  };
+}
+
+export function createSyncBatchId(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return `batch-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+}
+

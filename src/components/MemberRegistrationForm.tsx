@@ -3,24 +3,41 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { supabase } from "@/integrations/supabase/client";
+import { rawSupabase, supabase } from "@/integrations/supabase/client";
 import { submitWithBackgroundSync } from "@/integrations/supabase/offlineSubmit";
 import { toast } from "sonner";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { BIRTHDAY_MONTHS, buildBirthdayDateString, getDaysInBirthdayMonth } from "@/utils/birthday";
+import {
+  fetchPublicInvitersWithCache,
+  getCachedPublicInviters,
+} from "@/utils/publicDirectoryCache";
 import { formatMemberRegistrationError } from "@/utils/registration";
 
 const MemberRegistrationForm = () => {
   const queryClient = useQueryClient();
   const { data: inviters = [] } = useQuery({
     queryKey: ["inviters"],
+    initialData: () => {
+      const cached = getCachedPublicInviters();
+      return cached.length > 0
+        ? cached.map((i) => ({
+            ...i,
+            invite_count: 0,
+            churches: { id: i.church_id, name: i.church_name },
+          }))
+        : undefined;
+    },
+    initialDataUpdatedAt: 0,
     queryFn: async () => {
-      try {
-        const { data } = await supabase.rpc("list_public_inviters" as any);
-        return ((data as any[]) || []).map((i) => ({ ...i, invite_count: 0, churches: { id: i.church_id, name: i.church_name } })) as any[];
-      } catch {
-        return [];
-      }
+      const rows = await fetchPublicInvitersWithCache((fnName) =>
+        (rawSupabase as any).rpc(fnName),
+      );
+      return rows.map((i) => ({
+        ...i,
+        invite_count: 0,
+        churches: { id: i.church_id, name: i.church_name },
+      })) as any[];
     },
   });
 

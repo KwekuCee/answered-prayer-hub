@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import {
@@ -15,6 +15,7 @@ export function useBackgroundSyncStatus() {
   const queryClient = useQueryClient();
   const [pendingCount, setPendingCount] = useState(0);
   const [isSyncing, setIsSyncing] = useState(false);
+  const seenBatchIdsRef = useRef<Set<string>>(new Set());
 
   const refreshCount = useCallback(async () => {
     try {
@@ -35,6 +36,13 @@ export function useBackgroundSyncStatus() {
       }
 
       if (payload.type === "KSW_SYNC_COMPLETED" && (payload.syncedCount || 0) > 0) {
+        if (payload.batchId) {
+          if (seenBatchIdsRef.current.has(payload.batchId)) {
+            return;
+          }
+          seenBatchIdsRef.current.add(payload.batchId);
+        }
+
         const keys = getQueryKeysForSyncedFormTypes(payload.syncedFormTypes || []);
         for (const queryKey of keys) {
           void queryClient.invalidateQueries({ queryKey });
@@ -58,13 +66,21 @@ export function useBackgroundSyncStatus() {
       if (summary) {
         setPendingCount(summary.remainingCount);
         if (summary.syncedIds.length > 0) {
+          const alreadyAnnounced = summary.batchId
+            ? seenBatchIdsRef.current.has(summary.batchId)
+            : false;
+          if (summary.batchId) {
+            seenBatchIdsRef.current.add(summary.batchId);
+          }
           const keys = getQueryKeysForSyncedFormTypes(summary.syncedFormTypes);
           for (const queryKey of keys) {
             void queryClient.invalidateQueries({ queryKey });
           }
-          toast.success(
-            `Synced ${summary.syncedIds.length} queued submission${summary.syncedIds.length === 1 ? "" : "s"}!`,
-          );
+          if (!alreadyAnnounced) {
+            toast.success(
+              `Synced ${summary.syncedIds.length} queued submission${summary.syncedIds.length === 1 ? "" : "s"}!`,
+            );
+          }
         }
       } else {
         await refreshCount();

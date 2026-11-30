@@ -1,11 +1,17 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  buildFallbackSingleMemberPayloads,
+  buildInviterEmailWakeupSpec,
   buildSupabaseRequestSpec,
+  classifySupabaseRequest,
   classifySyncHttpStatus,
   containsSensitiveCredentialFields,
   createQueuedSubmission,
+  extractInsertedMemberIdsFromRpcResponse,
+  isMissingBatchRpcHttpFailure,
   isNetworkFailureError,
+  isSupabaseHostname,
 } from "./offlineSyncQueue";
 
 test("rejects credential fields from offline background sync queue", () => {
@@ -103,4 +109,86 @@ test("classifies HTTP sync statuses and network errors properly", () => {
   assert.equal(isNetworkFailureError(new TypeError("Failed to fetch")), true);
   assert.equal(isNetworkFailureError(new Error("Request timeout")), true);
   assert.equal(isNetworkFailureError(new Error("duplicate key value violates unique constraint")), false);
+});
+
+test("classifies Supabase Service Worker routes without duplicate queueing", () => {
+  assert.equal(
+    classifySupabaseRequest("/rest/v1/rpc/list_public_churches", "POST"),
+    "public_read_rpc",
+  );
+  assert.equal(
+    classifySupabaseRequest("/rest/v1/rpc/list_public_inviters", "POST"),
+    "public_read_rpc",
+  );
+  assert.equal(
+    classifySupabaseRequest("/rest/v1/rpc/register_member", "POST"),
+    "client_queue_managed",
+  );
+  assert.equal(
+    classifySupabaseRequest("/rest/v1/rpc/register_members_batch", "POST"),
+    "client_queue_managed",
+  );
+  assert.equal(
+    classifySupabaseRequest("/rest/v1/testimonials", "POST"),
+    "client_queue_managed",
+  );
+  assert.equal(
+    classifySupabaseRequest("/rest/v1/testimonials", "GET"),
+    "public_read_get",
+  );
+  assert.equal(
+    classifySupabaseRequest("/auth/v1/token", "POST"),
+    "network_only",
+  );
+  assert.equal(
+    classifySupabaseRequest("/functions/v1/send-inviter-email", "POST"),
+    "network_only",
+  );
+  assert.equal(
+    classifySupabaseRequest("/rest/v1/other_analytics_events", "POST"),
+    "workbox_background_sync",
+  );
+
+  assert.equal(isSupabaseHostname("dhcdqisswpqwutinxdln.supabase.co"), true);
+  assert.equal(isSupabaseHostname("example.com"), false);
+});
+
+test("extracts member IDs, builds batch fallback payloads, and creates email wakeup specs", () => {
+  assert.deepEqual(
+    extractInsertedMemberIdsFromRpcResponse("register_member", "11111111-1111-1111-1111-111111111111"),
+    ["11111111-1111-1111-1111-111111111111"],
+  );
+  assert.deepEqual(
+    extractInsertedMemberIdsFromRpcResponse("register_members_batch", {
+      insertedCount: 2,
+      memberIds: ["id-a", "id-b"],
+    }),
+    ["id-a", "id-b"],
+  );
+
+  assert.equal(
+    isMissingBatchRpcHttpFailure(404, '{"code":"PGRST202","message":"Could not find the function register_members_batch"}'),
+    true,
+  );
+  assert.equal(isMissingBatchRpcHttpFailure(500, "timeout"), false);
+
+  const singlePayloads = buildFallbackSingleMemberPayloads({
+    p_inviter_id: "inv-1",
+    p_church_id: "ch-1",
+    p_contacts: [
+      { fullName: "Ama Mensah", phone: "+233240000001" },
+      { fullName: "Kwame Boateng", phone: "0541234567" },
+    ],
+  });
+  assert.equal(singlePayloads.length, 2);
+  assert.equal(singlePayloads[0].p_full_name, "Ama Mensah");
+  assert.equal(singlePayloads[0].p_inviter_id, "inv-1");
+
+  const wakeup = buildInviterEmailWakeupSpec("https://demo.supabase.co/", "anon-key", [
+    "id-1",
+    "id-2",
+  ]);
+  assert.ok(wakeup);
+  assert.equal(wakeup?.url, "https://demo.supabase.co/functions/v1/send-inviter-email");
+  assert.equal(wakeup?.body, JSON.stringify({ memberIds: ["id-1", "id-2"] }));
 });
