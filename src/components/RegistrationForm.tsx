@@ -12,7 +12,16 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { QRCodeCanvas } from "qrcode.react";
 import { BookUser, CheckCircle2, Download, FileUp, Plus, Trash2, Users, X } from "lucide-react";
 import { BIRTHDAY_MONTHS, buildBirthdayDateString, getDaysInBirthdayMonth } from "@/utils/birthday";
-import { formatMemberRegistrationError } from "@/utils/registration";
+import {
+  SELF_INVITE_VALUE,
+  buildChurchOptions,
+  filterInvitersByChurch,
+  formatMemberRegistrationError,
+  isSelfInviteSelection,
+  resolveMemberRegistrationTarget,
+  type PublicChurchOption,
+  type PublicInviterOption,
+} from "@/utils/registration";
 import {
   extractContactsFromPickerResult,
   getNavigatorContacts,
@@ -45,16 +54,30 @@ const RegistrationForm = () => {
   const queryClient = useQueryClient();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  const { data: inviters = [] } = useQuery({
+  const { data: churches = [] } = useQuery<PublicChurchOption[]>({
+    queryKey: ["churches-list"],
+    queryFn: async () => {
+      try {
+        const { data, error } = await supabase.rpc("list_public_churches" as any);
+        if (error) throw error;
+        return (data as PublicChurchOption[]) || [];
+      } catch {
+        return [];
+      }
+    },
+  });
+
+  const { data: inviters = [] } = useQuery<PublicInviterOption[]>({
     queryKey: ["inviters"],
     queryFn: async () => {
       try {
         const { data } = await supabase.rpc("list_public_inviters" as any);
         return ((data as any[]) || []).map((i) => ({
-          ...i,
-          invite_count: 0,
-          churches: { id: i.church_id, name: i.church_name },
-        })) as any[];
+          id: String(i.id),
+          full_name: String(i.full_name),
+          church_id: i.church_id ? String(i.church_id) : null,
+          church_name: i.church_name ? String(i.church_name) : null,
+        }));
       } catch {
         return [];
       }
@@ -69,6 +92,7 @@ const RegistrationForm = () => {
     location: "",
     birthMonth: "",
     birthDay: "",
+    churchId: "",
     inviterId: "",
   });
   const [importedContacts, setImportedContacts] = useState<ImportedPhonebookContact[]>([]);
@@ -82,6 +106,9 @@ const RegistrationForm = () => {
 
   const isBatchMode = importedContacts.length > 0;
   const hasNativePicker = supportsNativeContactPicker();
+  const churchOptions = buildChurchOptions(churches, inviters);
+  const isSelfInvite = isSelfInviteSelection(form.churchId);
+  const filteredInviters = filterInvitersByChurch(inviters, form.churchId);
 
   const birthdayDays = Array.from(
     { length: getDaysInBirthdayMonth(form.birthMonth || "01") },
@@ -187,25 +214,34 @@ const RegistrationForm = () => {
     setImportedContacts((prev) => prev.filter((item) => item.id !== id));
   };
 
+  const handleChurchChange = (nextChurchId: string) => {
+    setForm((p) => ({
+      ...p,
+      churchId: nextChurchId,
+      inviterId: "",
+    }));
+  };
+
   const handleSubmitBatch = async () => {
     const validationError = validateImportedContacts(importedContacts);
     if (validationError) {
       toast.error(validationError);
       return;
     }
-    if (!form.inviterId) {
-      toast.error("Please select your name under Who Invited You? before submitting.");
+
+    const target = resolveMemberRegistrationTarget(form.churchId, form.inviterId);
+    if (target.ok === false) {
+      toast.error(target.error);
       return;
     }
 
     setLoading(true);
     try {
-      const isSelf = form.inviterId === "self";
-      const inviterObj = !isSelf ? inviters.find((inv) => inv.id === form.inviterId) : null;
-      const inviterLabel = isSelf
-        ? "Direct self-registration"
+      const inviterObj = target.inviterId ? inviters.find((inv) => inv.id === target.inviterId) : null;
+      const inviterLabel = target.isSelfInvite
+        ? "Self-Invite"
         : inviterObj
-          ? `${inviterObj.full_name} (${(inviterObj.churches as any)?.name || "Church"})`
+          ? `${inviterObj.full_name} (${inviterObj.church_name || "Church"})`
           : "Selected Inviter";
 
       const cleanContacts = importedContacts.map((c) => ({
@@ -219,15 +255,15 @@ const RegistrationForm = () => {
         operation: "rpc",
         target: "register_members_batch",
         payload: {
-          p_inviter_id: isSelf ? null : form.inviterId,
+          p_inviter_id: target.inviterId,
           p_contacts: cleanContacts,
-          p_church_id: null,
+          p_church_id: target.churchId,
         },
         executeOnline: async () => {
           const batchRes = await (rawSupabase as any).rpc("register_members_batch", {
-            p_inviter_id: isSelf ? null : form.inviterId,
+            p_inviter_id: target.inviterId,
             p_contacts: cleanContacts,
-            p_church_id: null,
+            p_church_id: target.churchId,
           });
 
           if (!batchRes.error) {
@@ -240,12 +276,12 @@ const RegistrationForm = () => {
               const singleRes = await (rawSupabase as any).rpc("register_member", {
                 p_full_name: contact.fullName,
                 p_phone: contact.phone,
-                p_inviter_id: isSelf ? null : form.inviterId,
+                p_inviter_id: target.inviterId,
                 p_email: null,
                 p_occupation: null,
                 p_location: null,
                 p_date_of_birth: null,
-                p_church_id: null,
+                p_church_id: target.churchId,
               });
               if (singleRes.error) {
                 return { data: null, error: singleRes.error };
@@ -277,7 +313,7 @@ const RegistrationForm = () => {
           queued: true,
         });
         setImportedContacts([]);
-        setForm((p) => ({ ...p, inviterId: "" }));
+        setForm((p) => ({ ...p, churchId: "", inviterId: "" }));
         return;
       }
 
@@ -298,13 +334,13 @@ const RegistrationForm = () => {
         }
       }
 
-      toast.success(`${insertedCount} contacts registered on behalf of ${inviterObj?.full_name || "your selection"}!`);
+      toast.success(`${insertedCount} contacts registered on behalf of ${inviterObj?.full_name || "Self-Invite"}!`);
       setBatchResult({
         count: insertedCount,
         inviterName: inviterLabel,
       });
       setImportedContacts([]);
-      setForm((p) => ({ ...p, inviterId: "" }));
+      setForm((p) => ({ ...p, churchId: "", inviterId: "" }));
     } catch (err: unknown) {
       toast.error(formatMemberRegistrationError(err));
     } finally {
@@ -323,10 +359,13 @@ const RegistrationForm = () => {
       toast.error("Full Name and Phone are required.");
       return;
     }
-    if (!form.inviterId) {
-      toast.error("Please select who invited you or choose direct self-registration.");
+
+    const target = resolveMemberRegistrationTarget(form.churchId, form.inviterId);
+    if (target.ok === false) {
+      toast.error(target.error);
       return;
     }
+
     if ((form.birthMonth && !form.birthDay) || (!form.birthMonth && form.birthDay)) {
       toast.error("Please select both month and day for your birthday, or leave both empty.");
       return;
@@ -334,7 +373,6 @@ const RegistrationForm = () => {
 
     setLoading(true);
     try {
-      const isSelf = form.inviterId === "self";
       const birthdayDate = buildBirthdayDateString(form.birthMonth, form.birthDay);
 
       const syncResult = await submitWithBackgroundSync<string>({
@@ -345,12 +383,12 @@ const RegistrationForm = () => {
         payload: {
           p_full_name: form.fullName.trim(),
           p_phone: form.phone.trim(),
-          p_inviter_id: isSelf ? null : form.inviterId,
+          p_inviter_id: target.inviterId,
           p_email: form.email.trim() || null,
           p_occupation: form.occupation.trim() || null,
           p_location: form.location.trim() || null,
           p_date_of_birth: birthdayDate,
-          p_church_id: null,
+          p_church_id: target.churchId,
         },
       });
 
@@ -359,7 +397,7 @@ const RegistrationForm = () => {
           description: "It will automatically be sent to Supabase as soon as your internet returns.",
         });
         setRegisteredMember({ id: `queued-${syncResult.queueId}`, name: form.fullName, queued: true });
-        setForm({ fullName: "", email: "", phone: "", occupation: "", location: "", birthMonth: "", birthDay: "", inviterId: "" });
+        setForm({ fullName: "", email: "", phone: "", occupation: "", location: "", birthMonth: "", birthDay: "", churchId: "", inviterId: "" });
         return;
       }
 
@@ -409,7 +447,7 @@ const RegistrationForm = () => {
 
       toast.success("Registration successful! Save your QR Code.");
       setRegisteredMember({ id: insertedMember.id, name: form.fullName });
-      setForm({ fullName: "", email: "", phone: "", occupation: "", location: "", birthMonth: "", birthDay: "", inviterId: "" });
+      setForm({ fullName: "", email: "", phone: "", occupation: "", location: "", birthMonth: "", birthDay: "", churchId: "", inviterId: "" });
     } catch (err: unknown) {
       toast.error(formatMemberRegistrationError(err));
     } finally {
@@ -674,23 +712,70 @@ const RegistrationForm = () => {
           </div>
         )}
 
-        <div className="space-y-2">
-          <Label>
-            {isBatchMode ? "Who Invited You? (Select Your Name as Inviter) *" : "Who Invited You? *"}
-          </Label>
-          <Select value={form.inviterId} onValueChange={v => setForm(p => ({ ...p, inviterId: v }))}>
-            <SelectTrigger data-testid="inviter-select-trigger">
-              <SelectValue placeholder={isBatchMode ? "Select your name to submit on your behalf" : "Select your inviter"} />
-            </SelectTrigger>
-            <SelectContent className="max-h-[300px]">
-              <SelectItem value="self" className="font-bold text-gold">Direct self-registration</SelectItem>
-              {inviters.map(inv => (
-                <SelectItem key={inv.id} value={inv.id}>
-                  {inv.full_name} ({(inv.churches as any)?.name || "Unknown"})
+        <div className={`grid grid-cols-1 ${isSelfInvite ? "" : "md:grid-cols-2"} gap-4`}>
+          <div className="space-y-2">
+            <Label htmlFor="church-select">Select Your Church *</Label>
+            <Select value={form.churchId} onValueChange={handleChurchChange}>
+              <SelectTrigger id="church-select" data-testid="church-select-trigger" aria-label="Select Your Church">
+                <SelectValue placeholder="Choose your church or Self-Invite" />
+              </SelectTrigger>
+              <SelectContent className="max-h-[300px] bg-card border-border shadow-2xl z-[60]">
+                <SelectItem value={SELF_INVITE_VALUE} className="font-bold text-gold">
+                  Self-Invite
                 </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+                {churchOptions.map((church) => (
+                  <SelectItem key={church.id} value={church.id}>
+                    {church.name} {church.is_external ? "✦ (External Church)" : ""}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+
+          {!isSelfInvite && (
+            <div className="space-y-2" data-testid="inviter-field-container">
+              <Label htmlFor="inviter-select">
+                {isBatchMode ? "Who Invited You? (Select Your Name as Inviter) *" : "Who Invited You? *"}
+              </Label>
+              <Select
+                value={form.inviterId}
+                onValueChange={(v) => setForm((p) => ({ ...p, inviterId: v }))}
+                disabled={!form.churchId}
+              >
+                <SelectTrigger id="inviter-select" data-testid="inviter-select-trigger" aria-label="Who Invited You">
+                  <SelectValue
+                    placeholder={
+                      !form.churchId
+                        ? "Select a church first"
+                        : filteredInviters.length === 0
+                          ? "No registered inviters for this church"
+                          : isBatchMode
+                            ? "Select your name from this church"
+                            : "Select your inviter"
+                    }
+                  />
+                </SelectTrigger>
+                <SelectContent className="max-h-[300px] bg-card border-border shadow-2xl z-[60]">
+                  {filteredInviters.length === 0 ? (
+                    <SelectItem value="__none__" disabled>
+                      No registered inviters for this church yet
+                    </SelectItem>
+                  ) : (
+                    filteredInviters.map((inv) => (
+                      <SelectItem key={inv.id} value={inv.id}>
+                        {inv.full_name}
+                      </SelectItem>
+                    ))
+                  )}
+                </SelectContent>
+              </Select>
+              {form.churchId && filteredInviters.length === 0 && (
+                <p className="text-xs text-muted-foreground">
+                  No invitee leaders have registered for this church yet. Choose Self-Invite if registering directly.
+                </p>
+              )}
+            </div>
+          )}
         </div>
 
         <Button
