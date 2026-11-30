@@ -1,5 +1,5 @@
 import { Card, CardContent } from "@/components/ui/card";
-import { Sparkles, Calendar, MapPin, Users, Flame } from "lucide-react";
+import { Calendar, MapPin, Users, Flame } from "lucide-react";
 
 export const LaunchOutlineSection = () => {
   return (
@@ -10,7 +10,7 @@ export const LaunchOutlineSection = () => {
       <div className="max-w-5xl mx-auto space-y-12 relative z-10">
         <div className="text-center space-y-4 animate-fade-down">
           <div className="inline-flex items-center gap-2 px-4 py-1.5 bg-gold/10 border border-gold/30 rounded-full text-xs font-semibold uppercase tracking-wider text-gold">
-            <Sparkles className="w-4 h-4" /> KSW2026 Vision & Mandate
+            <Flame className="w-4 h-4" /> KSW2026 Vision & Mandate
           </div>
           <h2 className="text-3xl md:text-5xl font-display font-bold text-foreground">
             What is <span className="bg-gradient-gold bg-clip-text text-transparent">KSW 2026</span>?

@@ -13,6 +13,8 @@ describe("church administrator alert rules", () => {
     expect(isChurchRecipient("church-a", { church_id: "church-b" }, ["church_admin"])).toBe(false);
     expect(isChurchRecipient("church-a", { church_id: null }, ["church_admin"])).toBe(false);
     expect(isChurchRecipient("church-a", { church_id: "church-a" }, ["super_admin"])).toBe(false);
+    expect(isChurchRecipient("church-a", { church_id: null }, ["super_admin"], "attendee_registered")).toBe(true);
+    expect(isChurchRecipient("church-a", { church_id: "church-b" }, ["church_admin"], "attendee_registered")).toBe(false);
   });
   it("summarizes the completed Ghana day, not today's partial count", () => {
     expect(previousGhanaDay(new Date("2026-11-27T00:05:00Z"))).toEqual({

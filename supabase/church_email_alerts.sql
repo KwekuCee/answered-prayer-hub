@@ -84,21 +84,27 @@ BEGIN
   v_attendee_name := COALESCE(NULLIF(btrim(COALESCE(to_jsonb(NEW)->>'full_name', '')), ''), 'New Attendee');
 
   INSERT INTO public.church_email_alerts (event_key, kind, church_id, recipient_user_id, recipient_email, payload)
-  SELECT 'church-alert:attendee_registered:' || NEW.id || ':' || p.user_id,
-    'attendee_registered', v_church_id, p.user_id, u.email,
+  SELECT 'church-alert:attendee_registered:' || NEW.id || ':' || u.id,
+    'attendee_registered', v_church_id, u.id, u.email,
     jsonb_strip_nulls(jsonb_build_object(
       'churchName', c.name,
-      'adminName', p.full_name,
+      'adminName', COALESCE(NULLIF(btrim(COALESCE(p.full_name, '')), ''), 'Administrator'),
       'attendeeName', v_attendee_name,
       'inviterName', NULLIF(btrim(COALESCE(v_inviter_name, '')), ''),
       'attendeeCount', 1
     ))
-  FROM public.profiles p
-  JOIN auth.users u ON u.id = p.user_id
+  FROM auth.users u
   JOIN public.churches c ON c.id = v_church_id
-  WHERE p.church_id = v_church_id AND u.email_confirmed_at IS NOT NULL
+  LEFT JOIN public.profiles p ON p.user_id = u.id
+  WHERE u.email_confirmed_at IS NOT NULL
     AND u.email IS NOT NULL
-    AND EXISTS (SELECT 1 FROM public.user_roles r WHERE r.user_id = p.user_id AND r.role = 'church_admin')
+    AND (
+      EXISTS (SELECT 1 FROM public.user_roles r WHERE r.user_id = u.id AND r.role = 'super_admin')
+      OR (
+        p.church_id = v_church_id
+        AND EXISTS (SELECT 1 FROM public.user_roles r WHERE r.user_id = u.id AND r.role = 'church_admin')
+      )
+    )
   ON CONFLICT (event_key) DO NOTHING;
 
   RETURN NEW;
@@ -171,10 +177,20 @@ RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public
 AS $$
   SELECT EXISTS (
     SELECT 1 FROM public.church_email_alerts a
-    JOIN public.profiles p ON p.user_id = a.recipient_user_id AND p.church_id = a.church_id
-    JOIN auth.users u ON u.id = p.user_id AND u.email = a.recipient_email
-    WHERE a.id = alert_id AND u.email_confirmed_at IS NOT NULL
-      AND EXISTS (SELECT 1 FROM public.user_roles r WHERE r.user_id = p.user_id AND r.role = 'church_admin')
+    JOIN auth.users u ON u.id = a.recipient_user_id AND lower(btrim(u.email)) = lower(btrim(a.recipient_email))
+    LEFT JOIN public.profiles p ON p.user_id = u.id
+    WHERE a.id = alert_id
+      AND u.email_confirmed_at IS NOT NULL
+      AND (
+        (
+          a.kind = 'attendee_registered'
+          AND EXISTS (SELECT 1 FROM public.user_roles r WHERE r.user_id = u.id AND r.role = 'super_admin')
+        )
+        OR (
+          p.church_id = a.church_id
+          AND EXISTS (SELECT 1 FROM public.user_roles r WHERE r.user_id = u.id AND r.role = 'church_admin')
+        )
+      )
   );
 $$;
 REVOKE ALL ON FUNCTION public.church_alert_recipient_is_current(uuid) FROM PUBLIC, anon, authenticated;

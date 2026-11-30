@@ -22,18 +22,21 @@ INSERT INTO auth.users VALUES
  ('10000000-0000-0000-0000-000000000002', 'admin-b@example.test', now()),
  ('10000000-0000-0000-0000-000000000003', 'admin-c@example.test', now()),
  ('10000000-0000-0000-0000-000000000004', 'unverified@example.test', null),
- ('10000000-0000-0000-0000-000000000005', 'not-admin@example.test', now());
+ ('10000000-0000-0000-0000-000000000005', 'not-admin@example.test', now()),
+ ('10000000-0000-0000-0000-000000000006', 'super-admin@example.test', now());
 INSERT INTO public.profiles VALUES
  ('10000000-0000-0000-0000-000000000001', 'Admin A', '00000000-0000-0000-0000-000000000001'),
  ('10000000-0000-0000-0000-000000000002', 'Admin B', '00000000-0000-0000-0000-000000000002'),
  ('10000000-0000-0000-0000-000000000003', 'Admin C', '00000000-0000-0000-0000-000000000003'),
  ('10000000-0000-0000-0000-000000000004', 'Unverified', '00000000-0000-0000-0000-000000000001'),
- ('10000000-0000-0000-0000-000000000005', 'Not an admin', '00000000-0000-0000-0000-000000000001');
+ ('10000000-0000-0000-0000-000000000005', 'Not an admin', '00000000-0000-0000-0000-000000000001'),
+ ('10000000-0000-0000-0000-000000000006', 'Super Admin', NULL);
 INSERT INTO public.user_roles VALUES
  ('10000000-0000-0000-0000-000000000001', 'church_admin'),
  ('10000000-0000-0000-0000-000000000002', 'church_admin'),
  ('10000000-0000-0000-0000-000000000003', 'church_admin'),
- ('10000000-0000-0000-0000-000000000004', 'church_admin');
+ ('10000000-0000-0000-0000-000000000004', 'church_admin'),
+ ('10000000-0000-0000-0000-000000000006', 'super_admin');
 INSERT INTO public.inviters VALUES ('20000000-0000-0000-0000-000000000001', 'Inviter A', '00000000-0000-0000-0000-000000000001');
 
 DO $$ BEGIN
@@ -49,7 +52,7 @@ INSERT INTO public.members (church_id, inviter_id, full_name, created_at) VALUES
  ('00000000-0000-0000-0000-000000000002', NULL, 'Kofi Attendee', date_trunc('day', now() AT TIME ZONE 'Africa/Accra') AT TIME ZONE 'Africa/Accra' - interval '12 hours');
 
 DO $$ BEGIN
-  IF (SELECT count(*) FROM public.church_email_alerts WHERE kind = 'attendee_registered') <> 5 THEN RAISE EXCEPTION 'Each attendee linked to a church must alert only verified church admins'; END IF;
+  IF (SELECT count(*) FROM public.church_email_alerts WHERE kind = 'attendee_registered') <> 10 THEN RAISE EXCEPTION 'Each attendee linked to a church must alert both the church admin and every verified super admin'; END IF;
   IF (SELECT payload->>'inviterName' FROM public.church_email_alerts WHERE kind = 'attendee_registered' AND payload->>'attendeeName' = 'Ama Attendee' LIMIT 1) <> 'Inviter A' THEN RAISE EXCEPTION 'Attendee alert missing inviter name'; END IF;
   IF public.queue_church_daily_alerts() <> 3 THEN RAISE EXCEPTION 'One daily alert per verified church admin'; END IF;
   IF public.queue_church_daily_alerts() <> 0 THEN RAISE EXCEPTION 'Daily retry created duplicates'; END IF;
@@ -60,19 +63,21 @@ DO $$ BEGIN
   IF has_table_privilege('authenticated', 'public.church_email_alerts', 'SELECT') THEN RAISE EXCEPTION 'Browser recipient exposure'; END IF;
   IF has_function_privilege('anon', 'public.queue_church_daily_alerts()', 'EXECUTE') THEN RAISE EXCEPTION 'Public queue execution'; END IF;
   IF NOT has_function_privilege('service_role', 'public.claim_church_email_alerts()', 'EXECUTE') THEN RAISE EXCEPTION 'Worker cannot claim'; END IF;
-  IF (SELECT count(*) FROM public.claim_church_email_alerts()) <> 9 THEN RAISE EXCEPTION 'Claim count failed'; END IF;
+  IF (SELECT count(*) FROM public.claim_church_email_alerts()) <> 14 THEN RAISE EXCEPTION 'Claim count failed'; END IF;
   IF (SELECT count(*) FROM public.claim_church_email_alerts()) <> 0 THEN RAISE EXCEPTION 'Concurrent duplicate claims'; END IF;
 END $$;
 
 UPDATE public.profiles SET church_id = '00000000-0000-0000-0000-000000000002' WHERE user_id = '10000000-0000-0000-0000-000000000001';
-DO $$ DECLARE aid uuid; BEGIN
+DO $$ DECLARE aid uuid; said uuid; BEGIN
   SELECT id INTO aid FROM public.church_email_alerts WHERE kind = 'inviter_registered';
   IF public.church_alert_recipient_is_current(aid) THEN RAISE EXCEPTION 'Reassigned admin receives stale church alerts'; END IF;
+  SELECT id INTO said FROM public.church_email_alerts WHERE kind = 'attendee_registered' AND recipient_email = 'super-admin@example.test' LIMIT 1;
+  IF NOT public.church_alert_recipient_is_current(said) THEN RAISE EXCEPTION 'Super admin should remain valid recipient for attendee alerts'; END IF;
 END $$;
 
 UPDATE public.church_email_alerts SET locked_until = now() - interval '1 second', attempts = 5;
 DO $$ BEGIN
   IF (SELECT count(*) FROM public.claim_church_email_alerts()) <> 0 THEN RAISE EXCEPTION 'Attempts exceeded five'; END IF;
-  IF (SELECT count(*) FROM public.church_email_alerts WHERE status = 'failed') <> 9 THEN RAISE EXCEPTION 'Exhausted leases should become failed'; END IF;
+  IF (SELECT count(*) FROM public.church_email_alerts WHERE status = 'failed') <> 14 THEN RAISE EXCEPTION 'Exhausted leases should become failed'; END IF;
 END $$;
 SELECT 'Church email SQL checks passed' AS result;

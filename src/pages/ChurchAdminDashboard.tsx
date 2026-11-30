@@ -14,13 +14,14 @@ import { toast } from "sonner";
 import {
   LayoutDashboard, Users, UserCheck, Download, LogOut, Menu, X,
   CheckCircle2, Clock, Target, Pencil, Trash2, Search, PlusCircle,
-  ChevronLeft, ChevronRight, Sparkles, Building2, Trophy, ArrowUpRight, Lock, LockOpen
+  ChevronLeft, ChevronRight, Building2, Trophy, ArrowUpRight, Lock, LockOpen
 } from "lucide-react";
 import logo from "@/assets/logo.webp";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { NotificationsMenu } from "@/components/NotificationsMenu";
 import { buildCsvContent, prepareAttendeeExportRows } from "@/utils/attendeeExport";
 import { normalizePrivacyMode } from "@/utils/externalChurchAuth";
+import WorshipLoader from "@/components/WorshipLoader";
 
 type AttendeeFilter = "all" | "confirmed" | "pending";
 
@@ -528,13 +529,13 @@ const ChurchAdminDashboard = () => {
     { id: "export", label: "Data Export", icon: Download },
   ];
 
+  const ActiveTabIcon = navItems.find((item) => item.id === activeTab)?.icon ?? LayoutDashboard;
+
   if (authLoading) {
     return (
       <div className="min-h-screen bg-background flex items-center justify-center px-4 selection:bg-gold/30 selection:text-gold">
         <Card className="w-full max-w-md border-gold/30 bg-card/80 backdrop-blur-xl shadow-2xl rounded-3xl p-8 text-center space-y-4">
-          <div className="w-12 h-12 rounded-full bg-gold/10 border border-gold/30 flex items-center justify-center mx-auto text-gold animate-spin">
-            <Sparkles className="w-6 h-6" />
-          </div>
+          <WorshipLoader size="lg" className="mx-auto" srLabel="Loading Dashboard" />
           <h2 className="font-display text-2xl font-bold text-foreground">Loading Dashboard</h2>
           <p className="text-sm text-muted-foreground font-body">Verifying your church administration credentials...</p>
         </Card>
@@ -645,7 +646,7 @@ const ChurchAdminDashboard = () => {
             <div>
               <div className="flex items-center gap-2">
                 <h1 className="font-display font-bold text-xl capitalize text-foreground flex items-center gap-2">
-                  <Sparkles className="w-5 h-5 text-gold" />
+                  <ActiveTabIcon className="w-5 h-5 text-gold" />
                   {activeTab.replace("-", " ")}
                 </h1>
                 {church?.is_external && (

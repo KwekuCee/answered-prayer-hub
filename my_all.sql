@@ -685,6 +685,7 @@ CREATE OR REPLACE FUNCTION public.register_member(
 RETURNS uuid LANGUAGE plpgsql SECURITY DEFINER SET search_path=public AS $$
 DECLARE
  chosen_church uuid;
+ v_inviter_name text;
  new_id uuid;
  current_program uuid;
  is_masked boolean := false;
@@ -695,7 +696,7 @@ BEGIN
  IF p_date_of_birth > current_date THEN RAISE EXCEPTION 'Birth date cannot be in the future'; END IF;
 
  IF p_inviter_id IS NOT NULL THEN
-  SELECT church_id INTO chosen_church FROM public.inviters WHERE id = p_inviter_id;
+  SELECT i.church_id, i.full_name INTO chosen_church, v_inviter_name FROM public.inviters i WHERE i.id = p_inviter_id;
   IF chosen_church IS NULL THEN RAISE EXCEPTION 'Select a registered inviter'; END IF;
  ELSIF p_church_id IS NOT NULL THEN
   SELECT id INTO chosen_church FROM public.churches WHERE id = p_church_id;
@@ -712,6 +713,34 @@ BEGIN
  INSERT INTO public.members(full_name,phone,email,occupation,location,date_of_birth,inviter_id,church_id,program_id,category)
  VALUES(btrim(p_full_name),btrim(p_phone),NULLIF(btrim(COALESCE(p_email,'')),''),NULLIF(btrim(COALESCE(p_occupation,'')),''),NULLIF(btrim(COALESCE(p_location,'')),''),p_date_of_birth,p_inviter_id,chosen_church,current_program,'general')
  RETURNING id INTO new_id;
+
+ IF chosen_church IS NOT NULL
+    AND to_regclass('public.church_email_alerts') IS NOT NULL THEN
+  INSERT INTO public.church_email_alerts (event_key, kind, church_id, recipient_user_id, recipient_email, payload)
+  SELECT 'church-alert:attendee_registered:' || new_id || ':' || u.id,
+    'attendee_registered', chosen_church, u.id, u.email,
+    jsonb_strip_nulls(jsonb_build_object(
+      'churchName', c.name,
+      'adminName', COALESCE(NULLIF(btrim(COALESCE(p.full_name, '')), ''), 'Administrator'),
+      'attendeeName', btrim(p_full_name),
+      'inviterName', NULLIF(btrim(COALESCE(v_inviter_name, '')), ''),
+      'attendeeCount', 1
+    ))
+  FROM auth.users u
+  JOIN public.churches c ON c.id = chosen_church
+  LEFT JOIN public.profiles p ON p.user_id = u.id
+  WHERE u.email_confirmed_at IS NOT NULL
+    AND u.email IS NOT NULL
+    AND (
+      EXISTS (SELECT 1 FROM public.user_roles r WHERE r.user_id = u.id AND r.role = 'super_admin')
+      OR (
+        p.church_id = chosen_church
+        AND EXISTS (SELECT 1 FROM public.user_roles r WHERE r.user_id = u.id AND r.role = 'church_admin')
+      )
+    )
+  ON CONFLICT (event_key) DO NOTHING;
+ END IF;
+
  RETURN new_id;
 END $$;
 REVOKE ALL ON FUNCTION public.register_member(text,text,uuid,text,text,text,date,uuid) FROM PUBLIC;
@@ -787,21 +816,26 @@ BEGIN
      AND array_length(v_ids, 1) > 0
      AND to_regclass('public.church_email_alerts') IS NOT NULL THEN
     INSERT INTO public.church_email_alerts (event_key, kind, church_id, recipient_user_id, recipient_email, payload)
-    SELECT 'church-alert:attendee_registered:batch:' || v_batch_key || ':' || p.user_id,
-      'attendee_registered', chosen_church, p.user_id, u.email,
+    SELECT 'church-alert:attendee_registered:batch:' || v_batch_key || ':' || u.id,
+      'attendee_registered', chosen_church, u.id, u.email,
       jsonb_strip_nulls(jsonb_build_object(
         'churchName', c.name,
-        'adminName', p.full_name,
+        'adminName', COALESCE(NULLIF(btrim(COALESCE(p.full_name, '')), ''), 'Administrator'),
         'inviterName', NULLIF(btrim(COALESCE(inviter_name, '')), ''),
         'attendeeCount', array_length(v_ids, 1)
       ))
-    FROM public.profiles p
-    JOIN auth.users u ON u.id = p.user_id
+    FROM auth.users u
     JOIN public.churches c ON c.id = chosen_church
-    WHERE p.church_id = chosen_church
-      AND u.email_confirmed_at IS NOT NULL
+    LEFT JOIN public.profiles p ON p.user_id = u.id
+    WHERE u.email_confirmed_at IS NOT NULL
       AND u.email IS NOT NULL
-      AND EXISTS (SELECT 1 FROM public.user_roles r WHERE r.user_id = p.user_id AND r.role = 'church_admin')
+      AND (
+        EXISTS (SELECT 1 FROM public.user_roles r WHERE r.user_id = u.id AND r.role = 'super_admin')
+        OR (
+          p.church_id = chosen_church
+          AND EXISTS (SELECT 1 FROM public.user_roles r WHERE r.user_id = u.id AND r.role = 'church_admin')
+        )
+      )
     ON CONFLICT (event_key) DO NOTHING;
   END IF;
 
@@ -1535,21 +1569,27 @@ BEGIN
   v_attendee_name := COALESCE(NULLIF(btrim(COALESCE(to_jsonb(NEW)->>'full_name', '')), ''), 'New Attendee');
 
   INSERT INTO public.church_email_alerts (event_key, kind, church_id, recipient_user_id, recipient_email, payload)
-  SELECT 'church-alert:attendee_registered:' || NEW.id || ':' || p.user_id,
-    'attendee_registered', v_church_id, p.user_id, u.email,
+  SELECT 'church-alert:attendee_registered:' || NEW.id || ':' || u.id,
+    'attendee_registered', v_church_id, u.id, u.email,
     jsonb_strip_nulls(jsonb_build_object(
       'churchName', c.name,
-      'adminName', p.full_name,
+      'adminName', COALESCE(NULLIF(btrim(COALESCE(p.full_name, '')), ''), 'Administrator'),
       'attendeeName', v_attendee_name,
       'inviterName', NULLIF(btrim(COALESCE(v_inviter_name, '')), ''),
       'attendeeCount', 1
     ))
-  FROM public.profiles p
-  JOIN auth.users u ON u.id = p.user_id
+  FROM auth.users u
   JOIN public.churches c ON c.id = v_church_id
-  WHERE p.church_id = v_church_id AND u.email_confirmed_at IS NOT NULL
+  LEFT JOIN public.profiles p ON p.user_id = u.id
+  WHERE u.email_confirmed_at IS NOT NULL
     AND u.email IS NOT NULL
-    AND EXISTS (SELECT 1 FROM public.user_roles r WHERE r.user_id = p.user_id AND r.role = 'church_admin')
+    AND (
+      EXISTS (SELECT 1 FROM public.user_roles r WHERE r.user_id = u.id AND r.role = 'super_admin')
+      OR (
+        p.church_id = v_church_id
+        AND EXISTS (SELECT 1 FROM public.user_roles r WHERE r.user_id = u.id AND r.role = 'church_admin')
+      )
+    )
   ON CONFLICT (event_key) DO NOTHING;
 
   RETURN NEW;
@@ -1622,10 +1662,20 @@ RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public
 AS $$
   SELECT EXISTS (
     SELECT 1 FROM public.church_email_alerts a
-    JOIN public.profiles p ON p.user_id = a.recipient_user_id AND p.church_id = a.church_id
-    JOIN auth.users u ON u.id = p.user_id AND u.email = a.recipient_email
-    WHERE a.id = alert_id AND u.email_confirmed_at IS NOT NULL
-      AND EXISTS (SELECT 1 FROM public.user_roles r WHERE r.user_id = p.user_id AND r.role = 'church_admin')
+    JOIN auth.users u ON u.id = a.recipient_user_id AND lower(btrim(u.email)) = lower(btrim(a.recipient_email))
+    LEFT JOIN public.profiles p ON p.user_id = u.id
+    WHERE a.id = alert_id
+      AND u.email_confirmed_at IS NOT NULL
+      AND (
+        (
+          a.kind = 'attendee_registered'
+          AND EXISTS (SELECT 1 FROM public.user_roles r WHERE r.user_id = u.id AND r.role = 'super_admin')
+        )
+        OR (
+          p.church_id = a.church_id
+          AND EXISTS (SELECT 1 FROM public.user_roles r WHERE r.user_id = u.id AND r.role = 'church_admin')
+        )
+      )
   );
 $$;
 REVOKE ALL ON FUNCTION public.church_alert_recipient_is_current(uuid) FROM PUBLIC, anon, authenticated;

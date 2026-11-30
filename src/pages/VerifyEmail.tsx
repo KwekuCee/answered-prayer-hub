@@ -7,6 +7,7 @@ import { Label } from "@/components/ui/label";
 import { CheckCircle2, XCircle, Church } from "lucide-react";
 import logo from "@/assets/logo.webp";
 import Navbar from "@/components/Navbar";
+import WorshipLoader from "@/components/WorshipLoader";
 import { supabase } from "@/integrations/supabase/client";
 import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -142,7 +143,7 @@ const VerifyEmail = () => {
                     <Card className="border border-border/50 bg-card/80 backdrop-blur-xl shadow-2xl rounded-3xl overflow-hidden">
                         <CardHeader className="text-center pb-2 pt-8">
                             {status === "verifying" && (
-                                <div className="mx-auto w-16 h-16 border-4 border-gold/20 border-t-gold rounded-full animate-spin mb-4"></div>
+                                <WorshipLoader size="md" className="mx-auto mb-4" srLabel="Verifying account" />
                             )}
                             {status === "success" && (
                                 <CheckCircle2 className="w-16 h-16 text-green-500 mx-auto mb-4" />

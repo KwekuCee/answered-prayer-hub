@@ -1,5 +1,6 @@
 import { serve } from "https://deno.land/std@0.190.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.98.0";
+import { renderChurchAlert } from "../_shared/church-alerts.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -18,7 +19,107 @@ function jsonResponse(body: Record<string, unknown>, status = 200) {
   });
 }
 
-async function wakeChurchEmailAlertsDrain(supabaseUrl: string, serviceKey: string): Promise<{ triggered: boolean; status?: number }> {
+async function drainPendingChurchAlertsFallback(
+  adminClient: ReturnType<typeof createClient>,
+  resendKey: string,
+  sender: string,
+): Promise<{ sent: number; skipped: number; deferred: number }> {
+  if (!resendKey || !sender || sender.includes("@resend.dev")) {
+    return { sent: 0, skipped: 0, deferred: 0 };
+  }
+  const siteUrl = (Deno.env.get("APP_SITE_URL") ?? "https://korlebustandsinworship.org").replace(/\/$/, "");
+  const logoUrl = Deno.env.get("EMAIL_LOGO_URL") ?? `${siteUrl}/images/email-logo.webp`;
+
+  const { data: jobs, error: claimError } = await adminClient.rpc("claim_church_email_alerts");
+  if (claimError || !Array.isArray(jobs) || jobs.length === 0) {
+    return { sent: 0, skipped: 0, deferred: 0 };
+  }
+
+  let sent = 0;
+  let skipped = 0;
+  let deferred = 0;
+
+  for (const job of jobs) {
+    const finish = async (values: Record<string, unknown>) => {
+      await adminClient
+        .from("church_email_alerts")
+        .update({ ...values, locked_until: null, claim_token: null })
+        .eq("id", job.id)
+        .eq("claim_token", job.claim_token);
+    };
+
+    try {
+      const { data: current, error: recipientError } = await adminClient.rpc("church_alert_recipient_is_current", {
+        alert_id: job.id,
+      });
+      if (recipientError) throw recipientError;
+      if (!current) {
+        await finish({ status: "skipped", last_error: "Recipient no longer administers this church or email changed" });
+        skipped++;
+        continue;
+      }
+
+      const payload = (job.payload && typeof job.payload === "object" ? job.payload : {}) as Record<string, unknown>;
+      const email = renderChurchAlert(
+        {
+          kind: job.kind,
+          churchName: String(payload.churchName ?? "Church"),
+          adminName: String(payload.adminName ?? "Administrator"),
+          inviterName: typeof payload.inviterName === "string" ? payload.inviterName : undefined,
+          attendeeName: typeof payload.attendeeName === "string" ? payload.attendeeName : undefined,
+          reportDate: typeof payload.reportDate === "string" ? payload.reportDate : undefined,
+          attendeeCount: typeof payload.attendeeCount === "number" ? payload.attendeeCount : undefined,
+        },
+        siteUrl,
+        logoUrl,
+      );
+
+      const res = await fetch("https://api.resend.com/emails", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${resendKey}`,
+          "Content-Type": "application/json",
+          "Idempotency-Key": String(job.event_key),
+        },
+        body: JSON.stringify({ from: sender, to: [job.recipient_email], ...email }),
+        signal: AbortSignal.timeout(12_000),
+      });
+
+      if (!res.ok) {
+        const detail = await res.text().catch(() => "");
+        const retryable = res.status === 429 || res.status >= 500;
+        await finish({
+          status: retryable && Number(job.attempts) < 5 ? "pending" : "failed",
+          last_error: `[${res.status}]: ${detail}`.slice(0, 2000),
+          available_at: new Date(Date.now() + 60_000 * Math.pow(2, Number(job.attempts) || 1)).toISOString(),
+        });
+        deferred++;
+        continue;
+      }
+
+      const result = await res.json();
+      await finish({ status: "sent", provider_id: result?.id, sent_at: new Date().toISOString(), last_error: null });
+      sent++;
+    } catch (err) {
+      await finish({
+        status: Number(job.attempts) < 5 ? "pending" : "failed",
+        last_error: (err instanceof Error ? err.message : "Processing failed").slice(0, 2000),
+        available_at: new Date(Date.now() + 60_000 * Math.pow(2, Number(job.attempts) || 1)).toISOString(),
+      });
+      deferred++;
+    }
+  }
+
+  return { sent, skipped, deferred };
+}
+
+async function wakeChurchEmailAlertsDrain(
+  supabaseUrl: string,
+  serviceKey: string,
+  adminClient: ReturnType<typeof createClient>,
+  resendKey: string,
+  sender: string,
+): Promise<{ triggered: boolean; status?: number; fallback?: { sent: number; skipped: number; deferred: number } }> {
   try {
     const res = await fetch(`${supabaseUrl.replace(/\/$/, "")}/functions/v1/church-email-alerts`, {
       method: "POST",
@@ -32,11 +133,14 @@ async function wakeChurchEmailAlertsDrain(supabaseUrl: string, serviceKey: strin
     if (!res.ok) {
       const detail = await res.text().catch(() => "");
       console.warn(`church-email-alerts drain returned [${res.status}]: ${detail.slice(0, 300)}`);
+      const fallback = await drainPendingChurchAlertsFallback(adminClient, resendKey, sender);
+      return { triggered: false, status: res.status, fallback };
     }
-    return { triggered: res.ok, status: res.status };
+    return { triggered: true, status: res.status };
   } catch (err) {
     console.warn("Failed waking church-email-alerts drain:", err instanceof Error ? err.message : "Unknown error");
-    return { triggered: false };
+    const fallback = await drainPendingChurchAlertsFallback(adminClient, resendKey, sender);
+    return { triggered: false, fallback };
   }
 }
 
@@ -90,7 +194,7 @@ serve(async (req) => {
         return jsonResponse({ success: true, skipped: true });
       }
 
-      const churchAlertDrain = await wakeChurchEmailAlertsDrain(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
+      const churchAlertDrain = await wakeChurchEmailAlertsDrain(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, adminClient, RESEND_API_KEY, RESEND_FROM_EMAIL);
       return jsonResponse({ success: true, churchAlertDrain });
     }
 
@@ -111,7 +215,7 @@ serve(async (req) => {
     );
 
     if (freshUnnotified.length === 0) {
-      const churchAlertDrain = await wakeChurchEmailAlertsDrain(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
+      const churchAlertDrain = await wakeChurchEmailAlertsDrain(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, adminClient, RESEND_API_KEY, RESEND_FROM_EMAIL);
       return jsonResponse({ success: true, skipped: true, churchAlertDrain });
     }
 
@@ -124,7 +228,7 @@ serve(async (req) => {
       .select("id, full_name, inviter_id");
 
     if (!claimed || claimed.length === 0) {
-      const churchAlertDrain = await wakeChurchEmailAlertsDrain(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
+      const churchAlertDrain = await wakeChurchEmailAlertsDrain(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, adminClient, RESEND_API_KEY, RESEND_FROM_EMAIL);
       return jsonResponse({ success: true, skipped: true, churchAlertDrain });
     }
 
@@ -205,8 +309,8 @@ serve(async (req) => {
       }
     }
 
-    // Wake church-email-alerts worker so assigned church admins receive immediate Resend notification
-    const churchAlertDrain = await wakeChurchEmailAlertsDrain(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
+    // Wake church-email-alerts worker so registered admins receive immediate Resend notification
+    const churchAlertDrain = await wakeChurchEmailAlertsDrain(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, adminClient, RESEND_API_KEY, RESEND_FROM_EMAIL);
 
     return jsonResponse({
       success: true,

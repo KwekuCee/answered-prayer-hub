@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { submitWithBackgroundSync } from "@/integrations/supabase/offlineSubmit";
 import Navbar from "@/components/Navbar";
+import WorshipLoader from "@/components/WorshipLoader";
 import { Loader2, Users, Send, MessageCircle, MapPin, X, HelpCircle, BarChart2 } from "lucide-react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -453,9 +454,8 @@ const LiveStream = () => {
                         {/* 16:9 Video Player */}
                         <div className="w-full shrink-0 aspect-video rounded-xl md:rounded-2xl overflow-hidden bg-black relative shadow-2xl border border-border/10">
                             {isLoading ? (
-                                <div className="absolute inset-0 flex flex-col items-center justify-center gap-4 text-gold">
-                                    <Loader2 className="h-10 w-10 animate-spin" />
-                                    <p className="font-body tracking-widest text-sm uppercase">Loading Stream...</p>
+                                <div className="absolute inset-0 flex flex-col items-center justify-center">
+                                    <WorshipLoader size="lg" label="Loading Stream..." />
                                 </div>
                             ) : !liveStreamSettings?.is_active || !liveStreamSettings?.url ? (
                                 <div className="absolute inset-0 flex flex-col items-center justify-center gap-4 text-muted-foreground">

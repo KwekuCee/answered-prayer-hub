@@ -10,7 +10,7 @@ import { submitWithBackgroundSync } from "@/integrations/supabase/offlineSubmit"
 import { toast } from "sonner";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { QRCodeCanvas } from "qrcode.react";
-import { BookUser, CheckCircle2, Download, FileUp, Plus, Trash2, Users, X } from "lucide-react";
+import { BookUser, CheckCircle2, ClipboardPaste, Download, FileUp, Plus, Smartphone, Trash2, Users, X } from "lucide-react";
 import { BIRTHDAY_MONTHS, buildBirthdayDateString, getDaysInBirthdayMonth } from "@/utils/birthday";
 import {
   SELF_INVITE_VALUE,
@@ -25,9 +25,11 @@ import {
 import {
   extractContactsFromPickerResult,
   getNavigatorContacts,
+  isIOSDevice,
   mergeImportedContacts,
   parseTextOrCsvContacts,
   parseVCardContacts,
+  selectContactsSafely,
   supportsNativeContactPicker,
   validateImportedContacts,
   type ImportedPhonebookContact,
@@ -106,6 +108,7 @@ const RegistrationForm = () => {
 
   const isBatchMode = importedContacts.length > 0;
   const hasNativePicker = supportsNativeContactPicker();
+  const isIOS = isIOSDevice();
   const churchOptions = buildChurchOptions(churches, inviters);
   const isSelfInvite = isSelfInviteSelection(form.churchId);
   const filteredInviters = filterInvitersByChurch(inviters, form.churchId);
@@ -131,34 +134,42 @@ const RegistrationForm = () => {
     return merged.addedCount;
   };
 
+  const importRawContactText = (rawText: string, fileName = ""): number => {
+    const isVCard = /\.vcf$/i.test(fileName) || /BEGIN:VCARD/i.test(rawText);
+    const parsed = isVCard ? parseVCardContacts(rawText) : parseTextOrCsvContacts(rawText);
+    return applyMergedContacts(parsed);
+  };
+
   const handleOpenPhonebook = async () => {
     const contactsApi = getNavigatorContacts();
     if (contactsApi) {
       try {
-        const picked = await contactsApi.select(["name", "tel"], { multiple: true });
-        if (!picked || picked.length === 0) {
+        const picked = await selectContactsSafely(contactsApi);
+        if (picked && picked.length > 0) {
+          const extracted = extractContactsFromPickerResult(picked, importedContacts);
+          if (extracted.addedCount === 0 && extracted.skippedDuplicates === 0) {
+            toast.error("Selected contacts must include a phone number.");
+            return;
+          }
+          setImportedContacts(extracted.contacts);
+          if (extracted.addedCount > 0) {
+            toast.success(
+              `Imported ${extracted.addedCount} phonebook contact${extracted.addedCount === 1 ? "" : "s"} (Name & Phone only).`,
+            );
+          } else {
+            toast.info("Selected contacts were already imported.");
+          }
           return;
         }
-        const extracted = extractContactsFromPickerResult(picked, importedContacts);
-        if (extracted.addedCount === 0 && extracted.skippedDuplicates === 0) {
-          toast.error("Selected contacts must include a phone number.");
+        if (picked && picked.length === 0) {
           return;
         }
-        setImportedContacts(extracted.contacts);
-        if (extracted.addedCount > 0) {
-          toast.success(
-            `Imported ${extracted.addedCount} phonebook contact${extracted.addedCount === 1 ? "" : "s"} (Name & Phone only).`,
-          );
-        } else {
-          toast.info("Selected contacts were already imported.");
-        }
-        return;
       } catch (err: unknown) {
         const errName = err instanceof Error ? err.name : "";
         if (errName === "AbortError") {
           return;
         }
-        // Fallback to import dialog if native picker is blocked by iframe or device policy
+        // Fallback cleanly to the cross-platform / iOS import modal
       }
     }
     setPhonebookDialogOpen(true);
@@ -171,11 +182,29 @@ const RegistrationForm = () => {
 
     try {
       const text = await file.text();
-      const isVCard = /\.vcf$/i.test(file.name) || /BEGIN:VCARD/i.test(text);
-      const parsed = isVCard ? parseVCardContacts(text) : parseTextOrCsvContacts(text);
-      applyMergedContacts(parsed);
+      importRawContactText(text, file.name);
     } catch {
       toast.error("Could not read that contacts file. Please try a .vcf or .csv file.");
+    }
+  };
+
+  const handlePasteFromClipboard = async () => {
+    if (typeof navigator === "undefined" || !navigator.clipboard?.readText) {
+      toast.info("Paste your contacts into the box below to import them.");
+      return;
+    }
+    try {
+      const clipText = await navigator.clipboard.readText();
+      if (!clipText || !clipText.trim()) {
+        toast.info("Clipboard is empty. Copy contacts from your Contacts app first.");
+        return;
+      }
+      const added = importRawContactText(clipText);
+      if (added === 0 && !/BEGIN:VCARD/i.test(clipText)) {
+        setPasteText(clipText);
+      }
+    } catch {
+      toast.info("Long-press inside the Paste Contacts box below and tap Paste.");
     }
   };
 
@@ -184,9 +213,7 @@ const RegistrationForm = () => {
       toast.error("Paste one or more contacts first (e.g. Name, Phone).");
       return;
     }
-    const isVCard = /BEGIN:VCARD/i.test(pasteText);
-    const parsed = isVCard ? parseVCardContacts(pasteText) : parseTextOrCsvContacts(pasteText);
-    const added = applyMergedContacts(parsed);
+    const added = importRawContactText(pasteText);
     if (added > 0) {
       setPasteText("");
     }
@@ -794,16 +821,16 @@ const RegistrationForm = () => {
         </Button>
       </form>
 
-      {/* Fallback / Multi-Contact Phonebook Import Modal */}
+      {/* Cross-Platform & iOS Phonebook Import Modal */}
       <Dialog open={phonebookDialogOpen} onOpenChange={setPhonebookDialogOpen}>
-        <DialogContent className="sm:max-w-lg bg-card border-border/60" data-testid="phonebook-import-dialog">
+        <DialogContent className="sm:max-w-lg max-h-[90vh] overflow-y-auto bg-card border-border/60" data-testid="phonebook-import-dialog">
           <DialogHeader>
             <DialogTitle className="font-display text-xl flex items-center gap-2">
               <BookUser className="w-5 h-5 text-gold" />
               Import Contacts from Phonebook
             </DialogTitle>
             <DialogDescription className="text-xs sm:text-sm">
-              Import contact names and phone numbers (location is omitted). Upload an exported contacts file (.vcf / .csv), paste a list, or add contacts directly.
+              Import contact names and phone numbers (location omitted) from an exported contacts file (.vcf / .csv), your clipboard, or quick entry.
             </DialogDescription>
           </DialogHeader>
 
@@ -816,35 +843,51 @@ const RegistrationForm = () => {
                   setPhonebookDialogOpen(false);
                   void handleOpenPhonebook();
                 }}
-                className="w-full justify-center gap-2 border-gold/40 text-gold hover:bg-gold/10"
+                className="w-full justify-center gap-2 min-h-[44px] border-gold/40 text-gold hover:bg-gold/10"
               >
                 <BookUser className="w-4 h-4" />
                 Open Device Phonebook Picker
               </Button>
             )}
 
+            {isIOS && (
+              <div
+                data-testid="ios-import-guide"
+                className="rounded-xl border border-gold/30 bg-gold/5 p-3.5 space-y-1.5 text-xs text-muted-foreground"
+              >
+                <p className="font-semibold text-foreground flex items-center gap-1.5">
+                  <Smartphone className="w-4 h-4 text-gold shrink-0" />
+                  How to import from iPhone / iPad Contacts
+                </p>
+                <p className="leading-relaxed">
+                  Open the <strong>Contacts</strong> app → tap <strong>Lists</strong> → touch &amp; hold{" "}
+                  <strong>All Contacts</strong> → tap <strong>Export</strong> → <strong>Save to Files</strong>, then tap{" "}
+                  <strong>Choose File</strong> below to select the <code className="text-gold">.vcf</code> file. You can also copy contacts and tap <strong>Paste Clipboard</strong>.
+                </p>
+              </div>
+            )}
+
             <div className="rounded-xl border border-dashed border-border/70 bg-background/50 p-3.5 flex items-center justify-between gap-3">
-              <div className="space-y-0.5">
+              <div className="space-y-0.5 min-w-0">
                 <p className="text-sm font-medium text-foreground">Upload Contacts File (.vcf or .csv)</p>
-                <p className="text-xs text-muted-foreground">Exported from Android, iPhone (vCard), or Google Contacts</p>
+                <p className="text-xs text-muted-foreground">Works with iPhone / iPad vCard (.vcf), Android, and Google Contacts</p>
               </div>
               <input
                 ref={fileInputRef}
+                id="phonebook-file-input"
                 type="file"
-                accept=".vcf,.csv,.txt,text/vcard,text/x-vcard,text/csv"
+                accept=".vcf,.csv,.txt,text/vcard,text/x-vcard,text/directory,text/csv,text/plain"
                 onChange={handleContactsFileUpload}
-                className="hidden"
+                className="sr-only"
                 data-testid="phonebook-file-input"
               />
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => fileInputRef.current?.click()}
-                className="gap-1.5 shrink-0"
+              <label
+                htmlFor="phonebook-file-input"
+                data-testid="phonebook-choose-file-btn"
+                className="inline-flex items-center justify-center gap-1.5 shrink-0 min-h-[44px] px-3.5 rounded-md border border-input bg-background text-sm font-medium hover:bg-accent hover:text-accent-foreground cursor-pointer transition-colors"
               >
                 <FileUp className="w-4 h-4 text-gold" /> Choose File
-              </Button>
+              </label>
             </div>
 
             <div className="space-y-2">
@@ -867,7 +910,7 @@ const RegistrationForm = () => {
                   variant="secondary"
                   onClick={handleAddManualRow}
                   data-testid="quick-add-contact-btn"
-                  className="gap-1"
+                  className="gap-1 min-h-[40px]"
                 >
                   <Plus className="w-4 h-4" /> Add
                 </Button>
@@ -875,9 +918,21 @@ const RegistrationForm = () => {
             </div>
 
             <div className="space-y-2">
-              <Label htmlFor="paste-contacts" className="text-xs uppercase tracking-wider text-muted-foreground">
-                Or Paste Multiple Contacts (one per line: Name, Phone)
-              </Label>
+              <div className="flex items-center justify-between gap-2">
+                <Label htmlFor="paste-contacts" className="text-xs uppercase tracking-wider text-muted-foreground">
+                  Or Paste Multiple Contacts (Name, Phone or vCard)
+                </Label>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={handlePasteFromClipboard}
+                  data-testid="paste-clipboard-btn"
+                  className="h-7 px-2 text-xs text-gold hover:text-gold hover:bg-gold/10 gap-1"
+                >
+                  <ClipboardPaste className="w-3.5 h-3.5" /> Paste Clipboard
+                </Button>
+              </div>
               <Textarea
                 id="paste-contacts"
                 value={pasteText}
@@ -892,7 +947,7 @@ const RegistrationForm = () => {
                 size="sm"
                 onClick={handleAddPastedContacts}
                 data-testid="add-pasted-contacts-btn"
-                className="w-full"
+                className="w-full min-h-[40px]"
               >
                 Import Pasted List
               </Button>
@@ -906,7 +961,7 @@ const RegistrationForm = () => {
             <Button
               type="button"
               onClick={() => setPhonebookDialogOpen(false)}
-              className="bg-gradient-gold text-navy font-semibold"
+              className="bg-gradient-gold text-navy font-semibold min-h-[40px]"
               data-testid="phonebook-dialog-done-btn"
             >
               Done ({importedContacts.length})

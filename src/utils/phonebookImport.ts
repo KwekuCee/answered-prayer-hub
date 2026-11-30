@@ -37,6 +37,50 @@ export function supportsNativeContactPicker(): boolean {
   return getNavigatorContacts() !== null;
 }
 
+export function isIOSDevice(
+  userAgent = typeof navigator !== "undefined" ? navigator.userAgent : "",
+  maxTouchPoints = typeof navigator !== "undefined" ? navigator.maxTouchPoints : 0,
+): boolean {
+  if (!userAgent) return false;
+  if (/iPhone|iPad|iPod/i.test(userAgent)) return true;
+  // iPadOS reports MacIntel with multi-touch points
+  return /Macintosh/i.test(userAgent) && maxTouchPoints > 1;
+}
+
+export async function selectContactsSafely(
+  contactsApi: ContactsManagerLike,
+): Promise<ContactPickerEntry[] | null> {
+  if (!contactsApi || typeof contactsApi.select !== "function") {
+    return null;
+  }
+
+  let requestedProps: Array<"name" | "tel"> = ["name", "tel"];
+  if (typeof contactsApi.getProperties === "function") {
+    try {
+      const supported = await contactsApi.getProperties();
+      if (Array.isArray(supported) && !supported.includes("tel")) {
+        return null;
+      }
+      if (Array.isArray(supported) && !supported.includes("name")) {
+        requestedProps = ["tel"] as unknown as Array<"name" | "tel">;
+      }
+    } catch {
+      // Proceed with standard ["name", "tel"] request
+    }
+  }
+
+  try {
+    const entries = await contactsApi.select(requestedProps, { multiple: true });
+    return Array.isArray(entries) ? entries : [];
+  } catch (err: unknown) {
+    if (err instanceof TypeError) {
+      const entries = await contactsApi.select(requestedProps);
+      return Array.isArray(entries) ? entries : [];
+    }
+    throw err;
+  }
+}
+
 export function normalizePhoneValue(raw: string): string {
   const cleaned = String(raw || "")
     .replace(/^tel:/i, "")
@@ -119,6 +163,24 @@ export function extractContactsFromPickerResult(
   return mergeImportedContacts(existing, flattened);
 }
 
+function decodeQuotedPrintableUtf8(value: string): string {
+  const bytes: number[] = [];
+  for (let i = 0; i < value.length; i += 1) {
+    if (value[i] === "=" && /^[0-9A-F]{2}$/i.test(value.slice(i + 1, i + 3))) {
+      bytes.push(parseInt(value.slice(i + 1, i + 3), 16));
+      i += 2;
+    } else {
+      const encoded = new TextEncoder().encode(value[i]);
+      for (const b of encoded) bytes.push(b);
+    }
+  }
+  try {
+    return new TextDecoder("utf-8", { fatal: false }).decode(new Uint8Array(bytes));
+  } catch {
+    return value;
+  }
+}
+
 function unescapeVCardValue(value: string): string {
   return value
     .replace(/\\n/gi, " ")
@@ -131,9 +193,15 @@ function unescapeVCardValue(value: string): string {
 export function parseVCardContacts(vcfText: string): Array<{ fullName: string; phone: string }> {
   if (!vcfText || !vcfText.trim()) return [];
 
-  // Unfold RFC 6350 continuation lines (CRLF/LF followed by single space or tab)
-  const unfolded = vcfText.replace(/\r?\n[ \t]/g, "");
-  const cards = unfolded.split(/END:VCARD/i);
+  // Normalize BOM / UTF-16 null bytes, Quoted-Printable soft line wraps, and RFC 6350 folded lines
+  const normalizedText = vcfText
+    .replace(/\uFEFF/g, "")
+    .split("\0")
+    .join("")
+    .replace(/=\r?\n/g, "")
+    .replace(/\r?\n[ \t]/g, "");
+
+  const cards = normalizedText.split(/END:VCARD/i);
   const results: Array<{ fullName: string; phone: string }> = [];
 
   for (const block of cards) {
@@ -142,6 +210,7 @@ export function parseVCardContacts(vcfText: string): Array<{ fullName: string; p
 
     let fnName = "";
     let structuredName = "";
+    let fallbackLabel = "";
     const tels: string[] = [];
 
     for (const line of lines) {
@@ -149,10 +218,15 @@ export function parseVCardContacts(vcfText: string): Array<{ fullName: string; p
       if (colonIdx <= 0) continue;
 
       const propPart = line.slice(0, colonIdx).toUpperCase();
-      const rawValue = line.slice(colonIdx + 1).trim();
+      let rawValue = line.slice(colonIdx + 1).trim();
       if (!rawValue) continue;
 
-      const baseProp = propPart.split(";")[0];
+      if (/ENCODING=QUOTED-PRINTABLE/i.test(propPart)) {
+        rawValue = decodeQuotedPrintableUtf8(rawValue);
+      }
+
+      // Apple iOS Contacts frequently prefixes properties with "item1.", "item2.", etc.
+      const baseProp = propPart.split(";")[0].replace(/^ITEM\d+\./, "");
 
       if (baseProp === "FN" && !fnName) {
         fnName = unescapeVCardValue(rawValue);
@@ -164,6 +238,9 @@ export function parseVCardContacts(vcfText: string): Array<{ fullName: string; p
           .join(" ")
           .trim();
         if (ordered) structuredName = ordered;
+      } else if ((baseProp === "NICKNAME" || baseProp === "ORG") && !fallbackLabel) {
+        const cleanedLabel = unescapeVCardValue(rawValue.replace(/;/g, " "));
+        if (cleanedLabel) fallbackLabel = cleanedLabel;
       } else if (baseProp === "TEL") {
         const cleaned = normalizePhoneValue(rawValue);
         if (normalizePhoneDedupeKey(cleaned).length >= 3) {
@@ -172,7 +249,7 @@ export function parseVCardContacts(vcfText: string): Array<{ fullName: string; p
       }
     }
 
-    const fullName = fnName || structuredName;
+    const fullName = fnName || structuredName || fallbackLabel;
     if (fullName && tels.length > 0) {
       results.push({ fullName, phone: tels[0] });
     }

@@ -16,7 +16,7 @@ import { Switch } from "@/components/ui/switch";
 import { toast } from "sonner";
 import {
   LayoutDashboard, Church, Shield, UserCheck, Users, Trophy, Download,
-  LogOut, Menu, X, TrendingUp, Target, Medal, Pencil, Trash2, Activity, MapPin, MessageCircle, Eye, Mail, Bus, Calendar, Heart, PlusCircle, Search, ChevronLeft, ChevronRight, Sparkles, Video, CheckCircle2, ShieldAlert, FileText, Check,
+  LogOut, Menu, X, TrendingUp, Target, Medal, Pencil, Trash2, Activity, MapPin, MessageCircle, Eye, Mail, Bus, Calendar, Heart, PlusCircle, Search, ChevronLeft, ChevronRight, Video, CheckCircle2, ShieldAlert, FileText, Check,
   History, Clock, ShoppingBag, EyeOff, Lock, LockOpen, Phone,
 } from "lucide-react";
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, Cell, LineChart, Line, PieChart, Pie, Legend } from "recharts";
@@ -31,6 +31,7 @@ import {
   prepareAttendeeExportRows,
 } from "@/utils/attendeeExport";
 import { normalizePrivacyMode, sanitizeChurchExportRow } from "@/utils/externalChurchAuth";
+import WorshipLoader from "@/components/WorshipLoader";
 
 const SuperAdminShopSection = React.lazy(() => import("@/components/admin/SuperAdminShopSection"));
 
@@ -1206,13 +1207,13 @@ const SuperAdminDashboard = () => {
     { id: "export", label: "Data Export Center", icon: Download },
   ];
 
+  const ActiveTabIcon = navItems.find((item) => item.id === activeTab)?.icon ?? LayoutDashboard;
+
   if (authLoading) {
     return (
       <div className="min-h-screen bg-background flex items-center justify-center px-4 selection:bg-gold/30 selection:text-gold">
         <Card className="w-full max-w-md border-gold/30 bg-card/80 backdrop-blur-xl shadow-2xl rounded-3xl p-8 text-center space-y-4">
-          <div className="w-12 h-12 rounded-full bg-gold/10 border border-gold/30 flex items-center justify-center mx-auto text-gold animate-spin">
-            <Sparkles className="w-6 h-6" />
-          </div>
+          <WorshipLoader size="lg" className="mx-auto" srLabel="Loading Executive Portal" />
           <h2 className="font-display text-2xl font-bold text-foreground">Loading Executive Portal</h2>
           <p className="text-sm text-muted-foreground font-body">Verifying Super Admin authorization...</p>
         </Card>
@@ -1275,7 +1276,7 @@ const SuperAdminDashboard = () => {
             </button>
             <div>
               <h1 className="font-display font-bold text-xl capitalize text-foreground flex items-center gap-2">
-                <Sparkles className="w-5 h-5 text-gold" />
+                <ActiveTabIcon className="w-5 h-5 text-gold" />
                 {activeTab.replace("-", " ")}
               </h1>
               <p className="text-xs text-muted-foreground font-body">Executive Management Portal</p>

@@ -9,7 +9,7 @@ import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
 import { useNavigate, Link } from "react-router-dom";
 import Navbar from "@/components/Navbar";
-import { Sparkles, ArrowLeft, Send, CheckCircle2 } from "lucide-react";
+import { HeartHandshake, ArrowLeft, Send, CheckCircle2 } from "lucide-react";
 
 const ShareTestimony = () => {
   const queryClient = useQueryClient();
@@ -96,7 +96,7 @@ const ShareTestimony = () => {
           <Card className="bg-card/80 backdrop-blur-xl border border-gold/30 shadow-2xl rounded-3xl overflow-hidden">
             <CardHeader className="p-8 pb-4 text-center space-y-3 border-b border-border/40">
               <div className="inline-flex items-center justify-center p-3 bg-gold/10 border border-gold/30 rounded-2xl mx-auto text-gold mb-1">
-                <Sparkles className="w-6 h-6" />
+                <HeartHandshake className="w-6 h-6" />
               </div>
               <CardTitle className="text-3xl font-display font-bold text-foreground">
                 Share Your <span className="bg-gradient-gold bg-clip-text text-transparent">Testimony</span>

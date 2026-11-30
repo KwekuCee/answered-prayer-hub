@@ -6,9 +6,10 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { FileText, Download, Loader2, BookOpen, Eye, Sparkles, CheckCircle2 } from "lucide-react";
+import { FileText, Download, BookOpen, Eye, CheckCircle2 } from "lucide-react";
 import { toast } from "sonner";
 import { useOnlineStatus } from "@/hooks/useOnlineStatus";
+import WorshipLoader from "@/components/WorshipLoader";
 
 interface ResourceItem {
     id: string;
@@ -302,9 +303,8 @@ const Resources = () => {
 
                     <div className="w-full max-w-4xl mx-auto">
                         {isLoading ? (
-                            <div className="flex flex-col items-center justify-center py-20 gap-4 text-gold">
-                                <Loader2 className="w-12 h-12 animate-spin" />
-                                <p className="font-body tracking-wider uppercase text-sm">Loading Resources...</p>
+                            <div className="flex flex-col items-center justify-center py-20">
+                                <WorshipLoader size="md" label="Loading Resources..." />
                             </div>
                         ) : resources.length === 0 ? (
                             <div className="text-center py-20 bg-card/40 rounded-3xl border border-dashed border-border/50">

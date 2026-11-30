@@ -5,6 +5,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import ErrorBoundary from "./ErrorBoundary";
 import { Suspense, useEffect, useRef, useState } from "react";
 import { lazyWithRetry } from "@/utils/lazyWithRetry";
+import WorshipLoader from "./WorshipLoader";
 const BusMap = lazyWithRetry(() => import("./BusMap"), "BusMap");
 
 export const BusPointsSection = () => {
@@ -81,7 +82,7 @@ export const BusPointsSection = () => {
 
                 {(isLoading && !!activeProgram) ? (
                     <div className="flex justify-center py-12">
-                        <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-gold"></div>
+                        <WorshipLoader size="md" srLabel="Loading bus pickup points" />
                     </div>
                 ) : busPoints && busPoints.length > 0 ? (
                     <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 items-start">
@@ -89,7 +90,7 @@ export const BusPointsSection = () => {
                         <div ref={mapContainerRef} className="bg-card/80 backdrop-blur-sm border border-border/50 rounded-3xl p-4 shadow-xl h-[500px] overflow-hidden sticky top-24 z-10">
                             {shouldLoadMap ? (
                                 <ErrorBoundary>
-                                    <Suspense fallback={<div className="w-full h-full flex items-center justify-center">Loading map…</div>}>
+                                    <Suspense fallback={<div className="w-full h-full flex items-center justify-center"><WorshipLoader size="sm" label="Loading Map..." /></div>}>
                                         <BusMap busPoints={busPoints || []} />
                                     </Suspense>
                                 </ErrorBoundary>

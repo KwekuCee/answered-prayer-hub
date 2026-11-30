@@ -11,6 +11,7 @@ import OfflineIndicator from "./components/OfflineIndicator";
 import DeploymentUpdatePrompt from "./components/DeploymentUpdatePrompt";
 import LiveQueryRefresh from "./components/LiveQueryRefresh";
 import RouteErrorBoundary from "./components/RouteErrorBoundary";
+import WorshipLoader from "./components/WorshipLoader";
 
 const Index = lazyWithRetry(() => import("./pages/Index"), "Index");
 const Register = lazyWithRetry(() => import("./pages/Register"), "Register");
@@ -51,9 +52,8 @@ const App = () => (
         <RouteErrorBoundary>
           <Suspense
             fallback={
-              <div role="status" aria-live="polite" className="grid min-h-[50vh] place-items-center bg-background">
-                <span className="sr-only">Loading page</span>
-                <span aria-hidden="true" className="h-8 w-8 animate-spin rounded-full border-2 border-gold/30 border-t-gold" />
+              <div className="grid min-h-dvh place-items-center bg-background">
+                <WorshipLoader size="md" srLabel="Loading page" />
               </div>
             }
           >

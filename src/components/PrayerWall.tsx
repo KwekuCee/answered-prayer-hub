@@ -8,7 +8,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
-import { Heart, Sparkles, Send, Users, Shield, PlusCircle, Check, Search, Filter } from "lucide-react";
+import { Heart, HeartHandshake, Users, Shield, PlusCircle, Search } from "lucide-react";
 import { toast } from "sonner";
 
 export interface PrayerWallRequest {
@@ -317,7 +317,7 @@ export const PrayerWall: React.FC = () => {
             <DialogContent className="sm:max-w-lg bg-zinc-950 border-gold/40 text-foreground">
               <DialogHeader>
                 <DialogTitle className="text-2xl font-display font-bold text-foreground flex items-center gap-2">
-                  <Sparkles className="w-6 h-6 text-gold" /> Post on Prayer Wall
+                  <HeartHandshake className="w-6 h-6 text-gold" /> Post on Prayer Wall
                 </DialogTitle>
                 <DialogDescription className="text-muted-foreground font-body text-sm">
                   Your request will be visible on the wall so the body of Christ can pray with you. You can choose to remain completely anonymous.
@@ -496,7 +496,7 @@ export const PrayerWall: React.FC = () => {
 
         {filteredRequests.length === 0 && (
           <div className="text-center py-16 bg-card/40 rounded-3xl border border-dashed border-border/60">
-            <Sparkles className="w-10 h-10 text-gold mx-auto mb-3 opacity-60" />
+            <HeartHandshake className="w-10 h-10 text-gold mx-auto mb-3 opacity-60" />
             <h3 className="text-lg font-display font-bold text-foreground mb-1">No prayer requests in this category yet</h3>
             <p className="text-sm text-muted-foreground font-body">
               Be the first to post a prayer request or select another category above.

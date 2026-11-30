@@ -89,22 +89,27 @@ BEGIN
   v_attendee_name := COALESCE(NULLIF(btrim(COALESCE(to_jsonb(NEW)->>'full_name', '')), ''), 'New Attendee');
 
   INSERT INTO public.church_email_alerts (event_key, kind, church_id, recipient_user_id, recipient_email, payload)
-  SELECT 'church-alert:attendee_registered:' || NEW.id || ':' || p.user_id,
-    'attendee_registered', v_church_id, p.user_id, u.email,
+  SELECT 'church-alert:attendee_registered:' || NEW.id || ':' || u.id,
+    'attendee_registered', v_church_id, u.id, u.email,
     jsonb_strip_nulls(jsonb_build_object(
       'churchName', c.name,
-      'adminName', p.full_name,
+      'adminName', COALESCE(NULLIF(btrim(COALESCE(p.full_name, '')), ''), 'Administrator'),
       'attendeeName', v_attendee_name,
       'inviterName', NULLIF(btrim(COALESCE(v_inviter_name, '')), ''),
       'attendeeCount', 1
     ))
-  FROM public.profiles p
-  JOIN auth.users u ON u.id = p.user_id
+  FROM auth.users u
   JOIN public.churches c ON c.id = v_church_id
-  WHERE p.church_id = v_church_id
-    AND u.email_confirmed_at IS NOT NULL
+  LEFT JOIN public.profiles p ON p.user_id = u.id
+  WHERE u.email_confirmed_at IS NOT NULL
     AND u.email IS NOT NULL
-    AND EXISTS (SELECT 1 FROM public.user_roles r WHERE r.user_id = p.user_id AND r.role = 'church_admin')
+    AND (
+      EXISTS (SELECT 1 FROM public.user_roles r WHERE r.user_id = u.id AND r.role = 'super_admin')
+      OR (
+        p.church_id = v_church_id
+        AND EXISTS (SELECT 1 FROM public.user_roles r WHERE r.user_id = u.id AND r.role = 'church_admin')
+      )
+    )
   ON CONFLICT (event_key) DO NOTHING;
 
   RETURN NEW;
@@ -185,21 +190,26 @@ BEGIN
      AND array_length(v_ids, 1) > 0
      AND to_regclass('public.church_email_alerts') IS NOT NULL THEN
     INSERT INTO public.church_email_alerts (event_key, kind, church_id, recipient_user_id, recipient_email, payload)
-    SELECT 'church-alert:attendee_registered:batch:' || v_batch_key || ':' || p.user_id,
-      'attendee_registered', chosen_church, p.user_id, u.email,
+    SELECT 'church-alert:attendee_registered:batch:' || v_batch_key || ':' || u.id,
+      'attendee_registered', chosen_church, u.id, u.email,
       jsonb_strip_nulls(jsonb_build_object(
         'churchName', c.name,
-        'adminName', p.full_name,
+        'adminName', COALESCE(NULLIF(btrim(COALESCE(p.full_name, '')), ''), 'Administrator'),
         'inviterName', NULLIF(btrim(COALESCE(inviter_name, '')), ''),
         'attendeeCount', array_length(v_ids, 1)
       ))
-    FROM public.profiles p
-    JOIN auth.users u ON u.id = p.user_id
+    FROM auth.users u
     JOIN public.churches c ON c.id = chosen_church
-    WHERE p.church_id = chosen_church
-      AND u.email_confirmed_at IS NOT NULL
+    LEFT JOIN public.profiles p ON p.user_id = u.id
+    WHERE u.email_confirmed_at IS NOT NULL
       AND u.email IS NOT NULL
-      AND EXISTS (SELECT 1 FROM public.user_roles r WHERE r.user_id = p.user_id AND r.role = 'church_admin')
+      AND (
+        EXISTS (SELECT 1 FROM public.user_roles r WHERE r.user_id = u.id AND r.role = 'super_admin')
+        OR (
+          p.church_id = chosen_church
+          AND EXISTS (SELECT 1 FROM public.user_roles r WHERE r.user_id = u.id AND r.role = 'church_admin')
+        )
+      )
     ON CONFLICT (event_key) DO NOTHING;
   END IF;
 

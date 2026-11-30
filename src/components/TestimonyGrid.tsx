@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
-import { Quote, PlusCircle, Sparkles, CheckCircle2, HeartHandshake, MessageSquarePlus } from "lucide-react";
+import { Quote, PlusCircle, CheckCircle2, HeartHandshake, MessageSquarePlus } from "lucide-react";
 import { Button } from "./ui/button";
 import { Link } from "react-router-dom";
 
@@ -87,7 +87,7 @@ export const TestimonyGrid = () => {
                 <div className="flex flex-col md:flex-row md:items-end justify-between gap-6 animate-fade-up">
                     <div className="space-y-3">
                         <div className="inline-flex items-center gap-2 px-3.5 py-1.5 bg-gold/10 border border-gold/30 rounded-full text-xs font-semibold uppercase tracking-wider text-gold">
-                            <Sparkles className="w-3.5 h-3.5 text-gold" /> Answered Prayers & Miracles
+                            <Quote className="w-3.5 h-3.5 text-gold" /> Answered Prayers & Miracles
                         </div>
                         <h2 className="text-3xl md:text-5xl font-display font-bold text-foreground">
                             Real <span className="bg-gradient-gold bg-clip-text text-transparent">Testimonies</span>

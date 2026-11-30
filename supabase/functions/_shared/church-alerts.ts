@@ -39,7 +39,11 @@ export function isChurchRecipient(
   churchId: string,
   profile: { church_id: string | null },
   roles: string[],
+  kind?: AlertKind,
 ): boolean {
+  if (kind === "attendee_registered" && roles.includes("super_admin")) {
+    return true;
+  }
   return profile.church_id === churchId && roles.includes("church_admin");
 }
 

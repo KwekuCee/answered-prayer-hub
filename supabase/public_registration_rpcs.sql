@@ -45,6 +45,7 @@ CREATE OR REPLACE FUNCTION public.register_member(
 RETURNS uuid LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
 DECLARE
   chosen_church uuid;
+  v_inviter_name text;
   new_id uuid;
   current_program uuid;
 BEGIN
@@ -57,7 +58,7 @@ BEGIN
   END IF;
 
   IF p_inviter_id IS NOT NULL THEN
-    SELECT church_id INTO chosen_church FROM public.inviters WHERE id = p_inviter_id;
+    SELECT i.church_id, i.full_name INTO chosen_church, v_inviter_name FROM public.inviters i WHERE i.id = p_inviter_id;
     IF chosen_church IS NULL THEN
       RAISE EXCEPTION 'Select a registered inviter';
     END IF;
@@ -89,6 +90,33 @@ BEGIN
     'general'
   )
   RETURNING id INTO new_id;
+
+  IF chosen_church IS NOT NULL
+     AND to_regclass('public.church_email_alerts') IS NOT NULL THEN
+    INSERT INTO public.church_email_alerts (event_key, kind, church_id, recipient_user_id, recipient_email, payload)
+    SELECT 'church-alert:attendee_registered:' || new_id || ':' || u.id,
+      'attendee_registered', chosen_church, u.id, u.email,
+      jsonb_strip_nulls(jsonb_build_object(
+        'churchName', c.name,
+        'adminName', COALESCE(NULLIF(btrim(COALESCE(p.full_name, '')), ''), 'Administrator'),
+        'attendeeName', btrim(p_full_name),
+        'inviterName', NULLIF(btrim(COALESCE(v_inviter_name, '')), ''),
+        'attendeeCount', 1
+      ))
+    FROM auth.users u
+    JOIN public.churches c ON c.id = chosen_church
+    LEFT JOIN public.profiles p ON p.user_id = u.id
+    WHERE u.email_confirmed_at IS NOT NULL
+      AND u.email IS NOT NULL
+      AND (
+        EXISTS (SELECT 1 FROM public.user_roles r WHERE r.user_id = u.id AND r.role = 'super_admin')
+        OR (
+          p.church_id = chosen_church
+          AND EXISTS (SELECT 1 FROM public.user_roles r WHERE r.user_id = u.id AND r.role = 'church_admin')
+        )
+      )
+    ON CONFLICT (event_key) DO NOTHING;
+  END IF;
 
   RETURN new_id;
 END $$;
@@ -165,21 +193,26 @@ BEGIN
      AND array_length(v_ids, 1) > 0
      AND to_regclass('public.church_email_alerts') IS NOT NULL THEN
     INSERT INTO public.church_email_alerts (event_key, kind, church_id, recipient_user_id, recipient_email, payload)
-    SELECT 'church-alert:attendee_registered:batch:' || v_batch_key || ':' || p.user_id,
-      'attendee_registered', chosen_church, p.user_id, u.email,
+    SELECT 'church-alert:attendee_registered:batch:' || v_batch_key || ':' || u.id,
+      'attendee_registered', chosen_church, u.id, u.email,
       jsonb_strip_nulls(jsonb_build_object(
         'churchName', c.name,
-        'adminName', p.full_name,
+        'adminName', COALESCE(NULLIF(btrim(COALESCE(p.full_name, '')), ''), 'Administrator'),
         'inviterName', NULLIF(btrim(COALESCE(inviter_name, '')), ''),
         'attendeeCount', array_length(v_ids, 1)
       ))
-    FROM public.profiles p
-    JOIN auth.users u ON u.id = p.user_id
+    FROM auth.users u
     JOIN public.churches c ON c.id = chosen_church
-    WHERE p.church_id = chosen_church
-      AND u.email_confirmed_at IS NOT NULL
+    LEFT JOIN public.profiles p ON p.user_id = u.id
+    WHERE u.email_confirmed_at IS NOT NULL
       AND u.email IS NOT NULL
-      AND EXISTS (SELECT 1 FROM public.user_roles r WHERE r.user_id = p.user_id AND r.role = 'church_admin')
+      AND (
+        EXISTS (SELECT 1 FROM public.user_roles r WHERE r.user_id = u.id AND r.role = 'super_admin')
+        OR (
+          p.church_id = chosen_church
+          AND EXISTS (SELECT 1 FROM public.user_roles r WHERE r.user_id = u.id AND r.role = 'church_admin')
+        )
+      )
     ON CONFLICT (event_key) DO NOTHING;
   END IF;
 
