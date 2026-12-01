@@ -23,7 +23,7 @@ import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, Cell, LineCh
 import logo from "@/assets/logo.webp";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { NotificationsMenu } from "@/components/NotificationsMenu";
-import { assignAdminChurch } from "@/lib/admin-church";
+import { assignAdminChurch, assignChurchAdminRole } from "@/lib/admin-church";
 import {
   buildCsvContent,
   filterExternalChurchAttendees,
@@ -86,6 +86,7 @@ const SuperAdminDashboard = () => {
   const [editingAdmin, setEditingAdmin] = useState<any>(null);
   const [savingAdminChurch, setSavingAdminChurch] = useState(false);
   const [adminChurchError, setAdminChurchError] = useState("");
+  const [assigningRoleUserId, setAssigningRoleUserId] = useState<string | null>(null);
   const [editingTestimonial, setEditingTestimonial] = useState<any>(null);
   const [editingResource, setEditingResource] = useState<any>(null);
   const [viewingAttendee, setViewingAttendee] = useState<any>(null);
@@ -921,7 +922,7 @@ const SuperAdminDashboard = () => {
       return;
     }
 
-    const { error } = await supabase.from("members").insert({
+    const { data: insertedMember, error } = await supabase.from("members").insert({
       ...newAttendee,
       email: newAttendee.email || null,
       occupation: newAttendee.occupation || null,
@@ -930,11 +931,21 @@ const SuperAdminDashboard = () => {
       inviter_id: newAttendee.inviter_id === "none" ? null : newAttendee.inviter_id,
       program_id: dashboardProgramId === "all" ? (programs.find((p: any) => p.is_active)?.id || null) : dashboardProgramId,
       confirmed: true,
-    });
+    }).select("id").single();
 
     if (error) {
       toast.error("Failed to create attendee.");
       return;
+    }
+
+    if (insertedMember?.id) {
+      supabase.functions.invoke("send-inviter-email", {
+        body: { memberId: insertedMember.id },
+      }).then(({ error: emailError }) => {
+        if (emailError) {
+          console.error("Attendee email alert failed:", emailError);
+        }
+      });
     }
 
     toast.success("Attendee added!");
@@ -1004,6 +1015,21 @@ const SuperAdminDashboard = () => {
     }
     toast.success("Inviter deleted!");
     queryClient.invalidateQueries({ queryKey: ["all-inviters"] });
+  };
+
+  const handleAssignChurchAdminRole = async (adm: any) => {
+    if (!adm?.user_id || assigningRoleUserId) return;
+    setAssigningRoleUserId(adm.user_id);
+    try {
+      await assignChurchAdminRole(adm.user_id);
+      await queryClient.invalidateQueries({ queryKey: ["all-admins"] });
+      toast.success(`${adm.full_name || adm.email || "Administrator"} assigned as Church Admin.`);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Could not assign church admin role.";
+      toast.error(message);
+    } finally {
+      setAssigningRoleUserId(null);
+    }
   };
 
   const handleSaveAdminChurch = async () => {
@@ -2340,13 +2366,27 @@ const SuperAdminDashboard = () => {
                             </div>
                           </TableCell>
                           <TableCell className="text-right">
-                            <Button variant="outline" size="sm" aria-label={`Assign church to ${adm.full_name || adm.email}`} onClick={() => {
-                              setAdminChurchError("");
-                              setEditingAdmin({ ...adm });
-                            }}>
-                              <Church className="h-4 w-4 mr-2" />
-                              {adm.church_id ? "Change Church" : "Assign Church"}
-                            </Button>
+                            <div className="flex items-center justify-end gap-2">
+                              {!(adm.roles || []).some((r: any) => r.role === "church_admin") && (
+                                <Button
+                                  variant="outline"
+                                  size="sm"
+                                  disabled={assigningRoleUserId === adm.user_id}
+                                  aria-label={`Assign church admin role to ${adm.full_name || adm.email}`}
+                                  onClick={() => handleAssignChurchAdminRole(adm)}
+                                >
+                                  <Shield className="h-4 w-4 mr-1.5" />
+                                  {assigningRoleUserId === adm.user_id ? "Assigning..." : "Assign Church Admin"}
+                                </Button>
+                              )}
+                              <Button variant="outline" size="sm" aria-label={`Assign church to ${adm.full_name || adm.email}`} onClick={() => {
+                                setAdminChurchError("");
+                                setEditingAdmin({ ...adm });
+                              }}>
+                                <Church className="h-4 w-4 mr-2" />
+                                {adm.church_id ? "Change Church" : "Assign Church"}
+                              </Button>
+                            </div>
                           </TableCell>
                         </TableRow>
                       ))}

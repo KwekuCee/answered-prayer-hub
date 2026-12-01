@@ -16,3 +16,34 @@ export async function assignAdminChurch(profileId: string, churchId: string) {
   }
   return data;
 }
+
+export async function assignOwnChurch(churchId: string) {
+  if (!churchId) throw new Error("Select a church.");
+
+  const { data, error } = await (supabase as any).rpc("assign_own_church", {
+    p_church_id: churchId,
+  });
+
+  if (error) throw error;
+  const saved = Array.isArray(data) ? data[0] : data;
+  if (!saved || saved.church_id !== churchId) {
+    throw new Error("The church assignment was not saved. Check your account permissions.");
+  }
+  return saved as { id: string; church_id: string };
+}
+
+export async function assignChurchAdminRole(userId: string) {
+  if (!userId) throw new Error("Select an administrator.");
+
+  const { data, error } = await supabase
+    .from("user_roles")
+    .upsert({ user_id: userId, role: "church_admin" }, { onConflict: "user_id,role" })
+    .select("user_id, role")
+    .single();
+
+  if (error) throw error;
+  if (!data || data.user_id !== userId || data.role !== "church_admin") {
+    throw new Error("The church admin role was not saved. Check your account permissions.");
+  }
+  return data;
+}

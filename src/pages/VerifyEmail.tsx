@@ -9,6 +9,7 @@ import logo from "@/assets/logo.webp";
 import Navbar from "@/components/Navbar";
 import WorshipLoader from "@/components/WorshipLoader";
 import { supabase } from "@/integrations/supabase/client";
+import { assignOwnChurch } from "@/lib/admin-church";
 import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
 
@@ -53,6 +54,12 @@ const VerifyEmail = () => {
                 const { data: { session } } = await supabase.auth.getSession();
                 if (session) {
                     setUserId(session.user.id);
+                    if (session.user.user_metadata?.admin_auth_code) {
+                        await (supabase as any).rpc("claim_church_admin_role", {
+                            p_auth_code: String(session.user.user_metadata.admin_auth_code),
+                            p_phone: session.user.user_metadata?.phone ? String(session.user.user_metadata.phone) : null,
+                        });
+                    }
                     // Check if they have a church assigned
                     const { data: profile } = await supabase
                         .from("profiles")
@@ -107,16 +114,11 @@ const VerifyEmail = () => {
 
         setSaving(true);
         try {
-            const { error } = await supabase
-                .from("profiles")
-                .update({ church_id: selectedChurch })
-                .eq("user_id", userId);
-
-            if (error) throw error;
+            await assignOwnChurch(selectedChurch);
 
             toast.success("Profile completed successfully!");
             setStatus("success");
-            navigate("/admin"); // Log them in to the admin dashboard
+            navigate("/church-admin"); // Go to the church admin dashboard
         } catch (error: any) {
             toast.error(error.message || "Failed to update profile.");
         } finally {

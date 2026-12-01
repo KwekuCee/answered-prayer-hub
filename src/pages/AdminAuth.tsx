@@ -102,6 +102,18 @@ const AdminAuth = () => {
         }
       }
 
+      // If this user registered as a church admin with the admin auth code, claim their church_admin role on first login
+      if ((!roles || roles.length === 0) && user.user_metadata?.admin_auth_code) {
+        const { error: adminClaimErr } = await (supabase as any).rpc("claim_church_admin_role", {
+          p_auth_code: String(user.user_metadata.admin_auth_code),
+          p_phone: user.user_metadata?.phone ? String(user.user_metadata.phone) : null,
+        });
+        if (!adminClaimErr) {
+          const refreshed = await supabase.from("user_roles").select("role").eq("user_id", user.id);
+          roles = refreshed.data;
+        }
+      }
+
       if (!roles || roles.length === 0) {
         await supabase.auth.signOut();
         throw new Error("This account does not have administrator access.");
@@ -140,24 +152,24 @@ const AdminAuth = () => {
           data: {
             full_name: regForm.fullName.trim(),
             username: regForm.username.trim(),
-            // Verified by the database at sign-up to grant the church admin role
+            phone: regForm.phone.trim(),
+            // Verified by the database RPC to grant the church admin role
             admin_auth_code: regForm.authCode.trim(),
           },
         },
       });
       if (authErr) throw authErr;
 
-      if (authData.user) {
-        // Update profile with phone
-        await supabase.from("profiles").update({
-          phone: regForm.phone.trim(),
-        }).eq("user_id", authData.user.id);
+      if (authData.user && authData.session) {
+        const { error: claimErr } = await (supabase as any).rpc("claim_church_admin_role", {
+          p_auth_code: regForm.authCode.trim(),
+          p_phone: regForm.phone.trim(),
+        });
+        if (claimErr) throw claimErr;
 
-        if (authData.session) {
-          toast.success("Account created successfully!");
-          navigate("/verify-email");
-          return;
-        }
+        toast.success("Account created successfully!");
+        navigate("/verify-email");
+        return;
       }
 
       toast.success("Admin account created! Please check your email to verify your account, then log in.");

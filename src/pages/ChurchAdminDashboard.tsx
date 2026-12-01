@@ -14,17 +14,19 @@ import { toast } from "sonner";
 import {
   LayoutDashboard, Users, UserCheck, Download, LogOut, Menu, X,
   CheckCircle2, Clock, Target, Pencil, Trash2, Search, PlusCircle,
-  ChevronLeft, ChevronRight, Building2, Trophy, ArrowUpRight, Lock, LockOpen
+  ChevronLeft, ChevronRight, Building2, Trophy, ArrowUpRight, ArrowLeft, Lock, LockOpen
 } from "lucide-react";
 import logo from "@/assets/logo.webp";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { NotificationsMenu } from "@/components/NotificationsMenu";
+import { Checkbox } from "@/components/ui/checkbox";
 import { buildCsvContent, prepareAttendeeExportRows } from "@/utils/attendeeExport";
 import { normalizePrivacyMode } from "@/utils/externalChurchAuth";
 import { formatInvitedByLabel } from "@/utils/registration";
+import { assignOwnChurch } from "@/lib/admin-church";
 import WorshipLoader from "@/components/WorshipLoader";
 
-type AttendeeFilter = "all" | "confirmed" | "pending";
+type AttendeeFilter = "all" | "confirmed" | "unconfirmed";
 
 const ChurchAdminDashboard = () => {
   const navigate = useNavigate();
@@ -36,6 +38,11 @@ const ChurchAdminDashboard = () => {
   const [searchTerm, setSearchTerm] = useState("");
   const [inviterSearchTerm, setInviterSearchTerm] = useState("");
   const [statusFilter, setStatusFilter] = useState<AttendeeFilter>("all");
+  const [inviterFilter, setInviterFilter] = useState<string>("all");
+  const [selectedInviter, setSelectedInviter] = useState<any | null>(null);
+  const [inviterAttendeeSearch, setInviterAttendeeSearch] = useState("");
+  const [selectedInviterAttendeeIds, setSelectedInviterAttendeeIds] = useState<string[]>([]);
+  const [confirmingSelected, setConfirmingSelected] = useState(false);
 
   // Pagination states
   const [attendeePage, setAttendeePage] = useState(1);
@@ -251,11 +258,30 @@ const ChurchAdminDashboard = () => {
       const matchesStatus =
         statusFilter === "all" ||
         (statusFilter === "confirmed" && m.confirmed) ||
-        (statusFilter === "pending" && !m.confirmed);
+        (statusFilter === "unconfirmed" && !m.confirmed);
 
-      return matchesSearch && matchesStatus;
+      const matchesInviter =
+        inviterFilter === "all" ||
+        (inviterFilter === "self" && !m.inviter_id) ||
+        m.inviter_id === inviterFilter;
+
+      return matchesSearch && matchesStatus && matchesInviter;
     });
-  }, [programAttendees, searchTerm, statusFilter]);
+  }, [programAttendees, searchTerm, statusFilter, inviterFilter]);
+
+  const inviterAttendees = useMemo(() => {
+    if (!selectedInviter) return [];
+    const q = inviterAttendeeSearch.trim().toLowerCase();
+    return programAttendees.filter((m) => {
+      if (m.inviter_id !== selectedInviter.id) return false;
+      if (!q) return true;
+      return (
+        m.full_name.toLowerCase().includes(q) ||
+        (m.phone || "").toLowerCase().includes(q) ||
+        (m.email || "").toLowerCase().includes(q)
+      );
+    });
+  }, [programAttendees, selectedInviter, inviterAttendeeSearch]);
 
   // Paginated Attendees
   const paginatedAttendees = useMemo(() => {
@@ -285,15 +311,14 @@ const ChurchAdminDashboard = () => {
     if (!userId || !selectedChurchId) return;
     setAssigningChurch(true);
     try {
-      const { error } = await supabase
-        .from("profiles")
-        .update({ church_id: selectedChurchId })
-        .eq("user_id", userId);
+      const saved = await assignOwnChurch(selectedChurchId);
 
-      if (error) throw error;
-
-      setChurchId(selectedChurchId);
-      queryClient.invalidateQueries({ queryKey: ["church", selectedChurchId] });
+      setChurchId(saved.church_id);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["church", saved.church_id] }),
+        queryClient.invalidateQueries({ queryKey: ["attendees", saved.church_id] }),
+        queryClient.invalidateQueries({ queryKey: ["inviters", saved.church_id] }),
+      ]);
       toast.success("Church linked successfully. Dashboard is now active.");
     } catch (error: any) {
       toast.error(error.message || "Failed to link church");
@@ -311,6 +336,31 @@ const ChurchAdminDashboard = () => {
 
     toast.success(!currentStatus ? "Attendee confirmed!" : "Confirmation status updated.");
     queryClient.invalidateQueries({ queryKey: ["attendees", churchId] });
+    queryClient.invalidateQueries({ queryKey: ["inviters", churchId] });
+  };
+
+  const handleConfirmSelected = async (ids: string[]) => {
+    if (!churchId || ids.length === 0) return;
+    setConfirmingSelected(true);
+    try {
+      const { error } = await supabase
+        .from("members")
+        .update({ confirmed: true })
+        .eq("church_id", churchId)
+        .in("id", ids);
+
+      if (error) {
+        toast.error("Failed to confirm selected attendees.");
+        return;
+      }
+
+      toast.success(`${ids.length} attendee${ids.length === 1 ? "" : "s"} confirmed!`);
+      setSelectedInviterAttendeeIds((prev) => prev.filter((id) => !ids.includes(id)));
+      queryClient.invalidateQueries({ queryKey: ["attendees", churchId] });
+      queryClient.invalidateQueries({ queryKey: ["inviters", churchId] });
+    } finally {
+      setConfirmingSelected(false);
+    }
   };
 
   const handleConfirmAllPending = async () => {
@@ -329,6 +379,7 @@ const ChurchAdminDashboard = () => {
 
     toast.success("All pending attendees have been confirmed.");
     queryClient.invalidateQueries({ queryKey: ["attendees", churchId] });
+    queryClient.invalidateQueries({ queryKey: ["inviters", churchId] });
   };
 
   const handleDeleteInviter = async (inviterId: string) => {
@@ -391,7 +442,7 @@ const ChurchAdminDashboard = () => {
       return;
     }
 
-    const { error } = await supabase.from("members").insert({
+    const { data: insertedMember, error } = await supabase.from("members").insert({
       church_id: churchId,
       full_name: newAttendee.full_name,
       phone: newAttendee.phone,
@@ -402,11 +453,21 @@ const ChurchAdminDashboard = () => {
       inviter_id: newAttendee.inviter_id === "none" ? null : newAttendee.inviter_id,
       program_id: dashboardProgramId === "all" ? (programs.find((p: any) => p.is_active)?.id || null) : dashboardProgramId,
       confirmed: true, // Auto-confirm when added manually by admin
-    });
+    }).select("id").single();
 
     if (error) {
       toast.error("Failed to add attendee.");
       return;
+    }
+
+    if (insertedMember?.id) {
+      supabase.functions.invoke("send-inviter-email", {
+        body: { memberId: insertedMember.id },
+      }).then(({ error: emailError }) => {
+        if (emailError) {
+          console.error("Church admin attendee email alert failed:", emailError);
+        }
+      });
     }
 
     toast.success("Attendee registered successfully!");
@@ -544,21 +605,28 @@ const ChurchAdminDashboard = () => {
     );
   }
 
-  if (!churchId) {
-    return (
-      <div className="min-h-screen bg-background flex items-center justify-center px-4 selection:bg-gold/30 selection:text-gold">
-        <Card className="w-full max-w-lg border-gold/30 bg-card/80 backdrop-blur-xl shadow-2xl rounded-3xl p-8 space-y-6">
-          <div className="text-center space-y-2">
-            <div className="w-14 h-14 rounded-2xl bg-gold/10 border border-gold/30 flex items-center justify-center mx-auto text-gold mb-2">
+  return (
+    <div className="min-h-screen bg-background flex selection:bg-gold/30 selection:text-gold text-foreground">
+      {/* First-login Church Assignment Pop-up */}
+      <Dialog open={!churchId} onOpenChange={() => {}}>
+        <DialogContent
+          className="bg-zinc-950 border-gold/40 text-foreground rounded-3xl max-w-lg [&>button]:hidden"
+          onPointerDownOutside={(e) => e.preventDefault()}
+          onEscapeKeyDown={(e) => e.preventDefault()}
+        >
+          <DialogHeader className="text-center space-y-2">
+            <div className="w-14 h-14 rounded-2xl bg-gold/10 border border-gold/30 flex items-center justify-center mx-auto text-gold mb-1">
               <Building2 className="w-8 h-8" />
             </div>
-            <h2 className="font-display text-2xl font-bold text-foreground">Finish Admin Setup</h2>
-            <p className="text-sm text-muted-foreground font-body leading-relaxed">
-              Your church admin account is active, but no church is linked yet. Select your church below to unlock your dashboard.
-            </p>
-          </div>
+            <DialogTitle className="font-display text-2xl font-bold text-foreground text-center">
+              Assign Your Church
+            </DialogTitle>
+            <DialogDescription className="text-sm text-muted-foreground font-body text-center leading-relaxed">
+              Your church admin account is active, but no church is linked yet. Select your church below to unlock your dashboard and view attendees registered under your church.
+            </DialogDescription>
+          </DialogHeader>
 
-          <div className="space-y-2">
+          <div className="space-y-2 py-2">
             <Label className="text-xs font-semibold text-zinc-300">Choose Your Church</Label>
             <Select value={selectedChurchId} onValueChange={setSelectedChurchId}>
               <SelectTrigger className="bg-zinc-900 border-border/60 h-11 text-foreground">
@@ -574,7 +642,10 @@ const ChurchAdminDashboard = () => {
             </Select>
           </div>
 
-          <div className="flex items-center gap-3 pt-2">
+          <DialogFooter className="flex items-center gap-3 sm:justify-between pt-2">
+            <Button variant="outline" onClick={handleLogout} className="border-border/60 rounded-2xl h-11">
+              Logout
+            </Button>
             <Button
               onClick={handleAssignChurch}
               disabled={!selectedChurchId || assigningChurch}
@@ -582,17 +653,10 @@ const ChurchAdminDashboard = () => {
             >
               {assigningChurch ? "Linking Church..." : "Link Church & Activate"}
             </Button>
-            <Button variant="outline" onClick={handleLogout} className="border-border/60 rounded-2xl h-11">
-              Logout
-            </Button>
-          </div>
-        </Card>
-      </div>
-    );
-  }
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
-  return (
-    <div className="min-h-screen bg-background flex selection:bg-gold/30 selection:text-gold text-foreground">
       {/* Sidebar Navigation */}
       <aside className={`${sidebarOpen ? "w-64" : "w-0 overflow-hidden"} bg-zinc-950 border-r border-border/50 transition-all duration-300 flex flex-col fixed inset-y-0 left-0 z-40`}>
         <div className="p-6 border-b border-border/50 space-y-3">
@@ -611,6 +675,7 @@ const ChurchAdminDashboard = () => {
                 key={item.id}
                 onClick={() => {
                   setActiveTab(item.id);
+                  setSelectedInviter(null);
                   if (window.innerWidth < 1024) setSidebarOpen(false);
                 }}
                 className={`w-full flex items-center gap-3.5 px-4 py-3 rounded-2xl font-body text-sm font-semibold transition-all duration-200 ${
@@ -811,7 +876,7 @@ const ChurchAdminDashboard = () => {
           )}
 
           {/* TAB 2: INVITERS */}
-          {activeTab === "inviters" && (
+          {activeTab === "inviters" && !selectedInviter && (
             <div className="space-y-6 animate-fade-up">
               <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
                 <div className="relative w-full md:w-80">
@@ -849,8 +914,21 @@ const ChurchAdminDashboard = () => {
                     </TableHeader>
                     <TableBody>
                       {paginatedInviters.map((inv) => (
-                        <TableRow key={inv.id} className="hover:bg-zinc-900/50 border-b border-border/40">
-                          <TableCell className="font-semibold text-foreground text-sm">{inv.full_name}</TableCell>
+                        <TableRow
+                          key={inv.id}
+                          onClick={() => {
+                            setSelectedInviter(inv);
+                            setSelectedInviterAttendeeIds([]);
+                            setInviterAttendeeSearch("");
+                          }}
+                          className="hover:bg-zinc-900/50 border-b border-border/40 cursor-pointer transition-colors"
+                        >
+                          <TableCell className="font-semibold text-foreground text-sm">
+                            <span className="inline-flex items-center gap-1.5 hover:text-gold transition-colors">
+                              {inv.full_name}
+                              <ArrowUpRight className="h-3.5 w-3.5 text-muted-foreground" />
+                            </span>
+                          </TableCell>
                           <TableCell className="text-muted-foreground text-sm">{inv.email || "—"}</TableCell>
                           <TableCell className="text-sm text-foreground">{inv.phone || "—"}</TableCell>
                           <TableCell className="text-center">
@@ -863,7 +941,7 @@ const ChurchAdminDashboard = () => {
                               {inv.confirmed_count || 0}
                             </Badge>
                           </TableCell>
-                          <TableCell className="text-center">
+                          <TableCell className="text-center" onClick={(e) => e.stopPropagation()}>
                             <div className="flex items-center justify-center gap-1">
                               <Button size="sm" variant="ghost" onClick={() => setEditingInviter({ ...inv })} className="hover:text-gold rounded-lg">
                                 <Pencil className="h-4 w-4" />
@@ -919,6 +997,163 @@ const ChurchAdminDashboard = () => {
             </div>
           )}
 
+          {/* TAB 2B: SELECTED INVITER'S ATTENDEES */}
+          {activeTab === "inviters" && selectedInviter && (
+            <div className="space-y-6 animate-fade-up">
+              <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+                <div className="space-y-1">
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => {
+                      setSelectedInviter(null);
+                      setSelectedInviterAttendeeIds([]);
+                      setInviterAttendeeSearch("");
+                    }}
+                    className="px-0 text-gold hover:text-gold/80 hover:bg-transparent gap-1.5 text-xs font-semibold"
+                  >
+                    <ArrowLeft className="h-4 w-4" /> Back to Manage Inviters
+                  </Button>
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <h2 className="font-display text-2xl font-bold text-foreground">{selectedInviter.full_name}'s Attendees</h2>
+                    <Badge variant="outline" className="border-gold/40 text-gold bg-gold/5">
+                      {inviterAttendees.length} Invited
+                    </Badge>
+                    <Badge variant="outline" className="border-emerald-500/40 text-emerald-400 bg-emerald-500/10">
+                      {inviterAttendees.filter((m) => m.confirmed).length} Confirmed
+                    </Badge>
+                  </div>
+                  <p className="text-xs text-muted-foreground font-body">
+                    {[selectedInviter.email, selectedInviter.phone].filter(Boolean).join(" · ") || "No contact details on file"}
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  {selectedInviterAttendeeIds.length > 0 && (
+                    <Button
+                      size="sm"
+                      disabled={confirmingSelected}
+                      onClick={() => handleConfirmSelected(selectedInviterAttendeeIds)}
+                      className="bg-gradient-gold text-navy font-bold rounded-xl gap-1.5 text-xs shadow-gold"
+                    >
+                      <CheckCircle2 className="h-4 w-4" />
+                      {confirmingSelected ? "Confirming..." : `Confirm Selected (${selectedInviterAttendeeIds.length})`}
+                    </Button>
+                  )}
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={confirmingSelected || inviterAttendees.every((m) => m.confirmed)}
+                    onClick={() => handleConfirmSelected(inviterAttendees.filter((m) => !m.confirmed).map((m) => m.id))}
+                    className="rounded-xl text-xs"
+                  >
+                    Confirm All Unconfirmed
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() =>
+                      exportAttendeeCSV(
+                        inviterAttendees,
+                        `${selectedInviter.full_name.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-attendees`
+                      )
+                    }
+                    className="rounded-xl gap-1.5 text-xs"
+                  >
+                    <Download className="h-4 w-4" /> Export CSV
+                  </Button>
+                </div>
+              </div>
+
+              <div className="relative w-full md:w-80">
+                <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+                <Input
+                  placeholder="Search this inviter's attendees..."
+                  value={inviterAttendeeSearch}
+                  onChange={(e) => setInviterAttendeeSearch(e.target.value)}
+                  className="pl-10 bg-zinc-900 border-border/60 rounded-2xl h-11 text-sm"
+                />
+              </div>
+
+              <Card className="bg-card/80 backdrop-blur-xl border-border/60 rounded-3xl shadow-2xl overflow-hidden">
+                <CardContent className="p-0">
+                  <Table>
+                    <TableHeader className="bg-zinc-900/90 border-b border-border/60">
+                      <TableRow>
+                        <TableHead className="w-10 text-center">
+                          <Checkbox
+                            aria-label="Select all attendees"
+                            checked={
+                              inviterAttendees.length > 0 &&
+                              inviterAttendees.every((m) => selectedInviterAttendeeIds.includes(m.id))
+                            }
+                            onCheckedChange={(checked) => {
+                              if (checked) {
+                                setSelectedInviterAttendeeIds(inviterAttendees.map((m) => m.id));
+                              } else {
+                                setSelectedInviterAttendeeIds([]);
+                              }
+                            }}
+                          />
+                        </TableHead>
+                        <TableHead className="font-semibold text-xs uppercase tracking-wider text-muted-foreground">Attendee Name</TableHead>
+                        <TableHead className="font-semibold text-xs uppercase tracking-wider text-muted-foreground">Phone</TableHead>
+                        <TableHead className="font-semibold text-xs uppercase tracking-wider text-muted-foreground">Email</TableHead>
+                        <TableHead className="font-semibold text-xs uppercase tracking-wider text-muted-foreground">Date</TableHead>
+                        <TableHead className="font-semibold text-xs uppercase tracking-wider text-muted-foreground text-center">Status</TableHead>
+                        <TableHead className="font-semibold text-xs uppercase tracking-wider text-muted-foreground text-center">Actions</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {inviterAttendees.map((m) => (
+                        <TableRow key={m.id} className="hover:bg-zinc-900/50 border-b border-border/40">
+                          <TableCell className="text-center">
+                            <Checkbox
+                              aria-label={`Select ${m.full_name}`}
+                              checked={selectedInviterAttendeeIds.includes(m.id)}
+                              onCheckedChange={(checked) => {
+                                setSelectedInviterAttendeeIds((prev) =>
+                                  checked ? [...prev, m.id] : prev.filter((id) => id !== m.id)
+                                );
+                              }}
+                            />
+                          </TableCell>
+                          <TableCell className="font-semibold text-foreground text-sm">{m.full_name}</TableCell>
+                          <TableCell className="text-sm text-foreground font-mono">{m.phone || "—"}</TableCell>
+                          <TableCell className="text-sm text-muted-foreground">{m.email || "—"}</TableCell>
+                          <TableCell className="text-xs text-muted-foreground">{m.created_at.split("T")[0]}</TableCell>
+                          <TableCell className="text-center">
+                            <Badge variant="outline" className={m.confirmed ? "border-emerald-500/40 text-emerald-400 bg-emerald-500/10" : "border-amber-500/40 text-amber-400 bg-amber-500/10"}>
+                              {m.confirmed ? "Confirmed" : "Unconfirmed"}
+                            </Badge>
+                          </TableCell>
+                          <TableCell className="text-center">
+                            <Button
+                              size="sm"
+                              variant={m.confirmed ? "outline" : "default"}
+                              onClick={() => handleConfirm(m.id, m.confirmed)}
+                              className={!m.confirmed ? "bg-gradient-gold text-navy font-bold rounded-xl text-xs px-3" : "rounded-xl text-xs"}
+                            >
+                              {m.confirmed ? "Undo" : "Confirm"}
+                            </Button>
+                          </TableCell>
+                        </TableRow>
+                      ))}
+
+                      {inviterAttendees.length === 0 && (
+                        <TableRow>
+                          <TableCell colSpan={7} className="text-center py-12 text-muted-foreground">
+                            No attendees found for this inviter.
+                          </TableCell>
+                        </TableRow>
+                      )}
+                    </TableBody>
+                  </Table>
+                </CardContent>
+              </Card>
+            </div>
+          )}
+
           {/* TAB 3: ATTENDEES */}
           {activeTab === "attendees" && (
             <div className="space-y-6 animate-fade-up">
@@ -937,11 +1172,30 @@ const ChurchAdminDashboard = () => {
                   <Button onClick={() => setIsAddingAttendee(true)} className="bg-gradient-gold text-navy font-bold rounded-2xl gap-2 shadow-gold hover:shadow-gold/80 h-11 px-4 text-xs">
                     <PlusCircle className="h-4 w-4" /> Add Attendee
                   </Button>
-                  <Button variant={statusFilter === "all" ? "default" : "outline"} size="sm" onClick={() => { setStatusFilter("all"); setAttendeePage(1); }} className="rounded-xl text-xs">All</Button>
-                  <Button variant={statusFilter === "confirmed" ? "default" : "outline"} size="sm" onClick={() => { setStatusFilter("confirmed"); setAttendeePage(1); }} className="rounded-xl text-xs">Confirmed</Button>
-                  <Button variant={statusFilter === "pending" ? "default" : "outline"} size="sm" onClick={() => { setStatusFilter("pending"); setAttendeePage(1); }} className="rounded-xl text-xs">Pending</Button>
-                  <Button size="sm" variant="outline" onClick={handleConfirmAllPending} disabled={pendingCount === 0} className="rounded-xl text-xs">Confirm All Pending</Button>
-                  <Button variant="outline" size="sm" onClick={() => exportAttendeeCSV(filteredAttendees, "attendees-follow-up")} className="rounded-xl gap-1.5 text-xs">
+                  <Select value={statusFilter} onValueChange={(v) => { setStatusFilter(v as AttendeeFilter); setAttendeePage(1); }}>
+                    <SelectTrigger aria-label="Filter by confirmation status" className="w-[155px] bg-zinc-900 border-border/60 rounded-xl h-10 text-xs text-foreground">
+                      <SelectValue placeholder="Status Filter" />
+                    </SelectTrigger>
+                    <SelectContent className="bg-zinc-950 border-gold/30 text-foreground">
+                      <SelectItem value="all">All Statuses</SelectItem>
+                      <SelectItem value="confirmed">Confirmed</SelectItem>
+                      <SelectItem value="unconfirmed">Unconfirmed</SelectItem>
+                    </SelectContent>
+                  </Select>
+                  <Select value={inviterFilter} onValueChange={(v) => { setInviterFilter(v); setAttendeePage(1); }}>
+                    <SelectTrigger aria-label="Filter by inviter" className="w-[180px] bg-zinc-900 border-border/60 rounded-xl h-10 text-xs text-foreground">
+                      <SelectValue placeholder="Filter by Inviter" />
+                    </SelectTrigger>
+                    <SelectContent className="bg-zinc-950 border-gold/30 text-foreground">
+                      <SelectItem value="all">All Inviters</SelectItem>
+                      <SelectItem value="self">Self-Invite</SelectItem>
+                      {inviters.map((inv) => (
+                        <SelectItem key={inv.id} value={inv.id}>{inv.full_name}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  <Button size="sm" variant="outline" onClick={handleConfirmAllPending} disabled={pendingCount === 0} className="rounded-xl text-xs h-10">Confirm All Pending</Button>
+                  <Button variant="outline" size="sm" onClick={() => exportAttendeeCSV(filteredAttendees, "attendees-follow-up")} className="rounded-xl gap-1.5 text-xs h-10">
                     <Download className="h-4 w-4" /> CSV
                   </Button>
                 </div>
