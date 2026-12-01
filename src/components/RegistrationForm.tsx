@@ -345,7 +345,11 @@ const RegistrationForm = () => {
       const returnedIds = Array.isArray(syncResult.data?.memberIds)
         ? (syncResult.data.memberIds as string[])
         : [];
-      const insertedCount = Number(syncResult.data?.insertedCount) || returnedIds.length || cleanContacts.length;
+      const insertedCount =
+        syncResult.data?.insertedCount !== undefined
+          ? Number(syncResult.data.insertedCount)
+          : returnedIds.length;
+      const skippedDuplicatesCount = Number(syncResult.data?.skippedDuplicatesCount || 0);
 
       void queryClient.invalidateQueries({ queryKey: ["all-attendees"] });
       void queryClient.invalidateQueries({ queryKey: ["attendees"] });
@@ -359,7 +363,17 @@ const RegistrationForm = () => {
         }
       }
 
-      toast.success(`${insertedCount} contacts registered on behalf of ${inviterObj?.full_name || "Self-Invite"}!`);
+      if (insertedCount === 0 && skippedDuplicatesCount > 0) {
+        toast.info(
+          `All ${skippedDuplicatesCount} contact${skippedDuplicatesCount === 1 ? " is" : "s are"} already registered in the system.`
+        );
+      } else if (skippedDuplicatesCount > 0) {
+        toast.success(
+          `${insertedCount} contacts registered on behalf of ${inviterObj?.full_name || "Self-Invite"}! (${skippedDuplicatesCount} duplicate${skippedDuplicatesCount === 1 ? "" : "s"} skipped)`
+        );
+      } else {
+        toast.success(`${insertedCount} contacts registered on behalf of ${inviterObj?.full_name || "Self-Invite"}!`);
+      }
       setBatchResult({
         count: insertedCount,
         inviterName: inviterLabel,

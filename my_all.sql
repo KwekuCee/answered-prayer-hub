@@ -675,6 +675,18 @@ $$;
 REVOKE ALL ON FUNCTION public.list_public_inviters(), public.list_public_churches(), public.public_registration_count() FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.list_public_inviters(), public.list_public_churches(), public.public_registration_count() TO anon,authenticated,service_role;
 
+CREATE OR REPLACE FUNCTION public.normalize_phone_digits(p_phone text)
+RETURNS text LANGUAGE plpgsql IMMUTABLE SET search_path=public AS $$
+DECLARE
+ v_digits text := regexp_replace(COALESCE(p_phone,''), '\D', '', 'g');
+BEGIN
+ IF v_digits = '' THEN RETURN ''; END IF;
+ IF length(v_digits) = 12 AND left(v_digits, 3) = '233' THEN
+  RETURN '0' || substr(v_digits, 4);
+ END IF;
+ RETURN v_digits;
+END $$;
+
 -- Guest members remain allowed, but may not claim attendance confirmation or another user's privileges.
 DROP FUNCTION IF EXISTS public.register_member(text,text,uuid,text,text,text,date);
 DROP FUNCTION IF EXISTS public.register_member(text,text,uuid,text,text,text,date,uuid);
@@ -689,6 +701,7 @@ DECLARE
  new_id uuid;
  current_program uuid;
  is_masked boolean := false;
+ v_norm_phone text;
 BEGIN
  IF p_full_name IS NULL OR length(btrim(p_full_name)) NOT BETWEEN 1 AND 200
  OR p_phone IS NULL OR length(btrim(p_phone)) NOT BETWEEN 3 AND 50 THEN
@@ -712,6 +725,14 @@ BEGIN
  END IF;
 
  SELECT id INTO current_program FROM public.programs WHERE is_active LIMIT 1;
+ v_norm_phone := public.normalize_phone_digits(p_phone);
+ IF v_norm_phone <> '' AND EXISTS (
+   SELECT 1 FROM public.members m
+   WHERE public.normalize_phone_digits(m.phone) = v_norm_phone
+     AND (current_program IS NULL OR m.program_id IS NULL OR m.program_id = current_program)
+ ) THEN
+  RAISE EXCEPTION 'An attendee with this phone contact is already registered.';
+ END IF;
  INSERT INTO public.members(full_name,phone,email,occupation,location,date_of_birth,inviter_id,church_id,program_id,category)
  VALUES(btrim(p_full_name),btrim(p_phone),NULLIF(btrim(COALESCE(p_email,'')),''),NULLIF(btrim(COALESCE(p_occupation,'')),''),NULLIF(btrim(COALESCE(p_location,'')),''),p_date_of_birth,p_inviter_id,chosen_church,current_program,'general')
  RETURNING id INTO new_id;
@@ -762,8 +783,10 @@ DECLARE
   elem jsonb;
   v_name text;
   v_phone text;
+  v_norm_phone text;
   v_new_id uuid;
   v_ids uuid[] := ARRAY[]::uuid[];
+  v_skipped_duplicates integer := 0;
   v_batch_key uuid := gen_random_uuid();
 BEGIN
   IF p_contacts IS NULL OR jsonb_typeof(p_contacts) <> 'array' THEN
@@ -801,6 +824,16 @@ BEGIN
 
     IF length(v_name) NOT BETWEEN 1 AND 200 OR length(v_phone) NOT BETWEEN 3 AND 50 THEN
       RAISE EXCEPTION 'Each imported contact must include a valid name and phone number';
+    END IF;
+
+    v_norm_phone := public.normalize_phone_digits(v_phone);
+    IF v_norm_phone <> '' AND EXISTS (
+      SELECT 1 FROM public.members m
+      WHERE public.normalize_phone_digits(m.phone) = v_norm_phone
+        AND (current_program IS NULL OR m.program_id IS NULL OR m.program_id = current_program)
+    ) THEN
+      v_skipped_duplicates := v_skipped_duplicates + 1;
+      CONTINUE;
     END IF;
 
     INSERT INTO public.members (
@@ -845,6 +878,7 @@ BEGIN
 
   RETURN jsonb_build_object(
     'insertedCount', COALESCE(array_length(v_ids, 1), 0),
+    'skippedDuplicatesCount', v_skipped_duplicates,
     'memberIds', to_jsonb(v_ids),
     'churchId', chosen_church,
     'inviterId', p_inviter_id

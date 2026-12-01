@@ -23,6 +23,7 @@ import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, Cell, LineCh
 import logo from "@/assets/logo.webp";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { NotificationsMenu } from "@/components/NotificationsMenu";
+import { DuplicateAttendeesDialog } from "@/components/admin/DuplicateAttendeesDialog";
 import { assignAdminChurch, assignChurchAdminRole } from "@/lib/admin-church";
 import {
   buildCsvContent,
@@ -30,6 +31,7 @@ import {
   formatBirthdayDisplay,
   prepareAttendeeExportRows,
 } from "@/utils/attendeeExport";
+import { findDuplicateAttendees, hasDuplicateAttendeeContact } from "@/utils/attendeeDuplicates";
 import { normalizePrivacyMode, sanitizeChurchExportRow } from "@/utils/externalChurchAuth";
 import { formatInvitedByLabel } from "@/utils/registration";
 import WorshipLoader from "@/components/WorshipLoader";
@@ -87,6 +89,8 @@ const SuperAdminDashboard = () => {
   const [savingAdminChurch, setSavingAdminChurch] = useState(false);
   const [adminChurchError, setAdminChurchError] = useState("");
   const [assigningRoleUserId, setAssigningRoleUserId] = useState<string | null>(null);
+  const [duplicateDialogOpen, setDuplicateDialogOpen] = useState(false);
+  const [deletingDuplicates, setDeletingDuplicates] = useState(false);
   const [editingTestimonial, setEditingTestimonial] = useState<any>(null);
   const [editingResource, setEditingResource] = useState<any>(null);
   const [viewingAttendee, setViewingAttendee] = useState<any>(null);
@@ -916,9 +920,44 @@ const SuperAdminDashboard = () => {
     queryClient.invalidateQueries({ queryKey: ["all-attendees"] });
   };
 
+  const duplicateGroups = useMemo(
+    () => findDuplicateAttendees(programAttendees),
+    [programAttendees]
+  );
+
+  const handleDeleteDuplicates = async (duplicateIds: string[]) => {
+    if (duplicateIds.length === 0) return;
+    setDeletingDuplicates(true);
+    try {
+      const { error } = await supabase
+        .from("members")
+        .delete()
+        .in("id", duplicateIds);
+
+      if (error) {
+        toast.error(error.message || "Failed to delete duplicate attendees.");
+        return;
+      }
+
+      toast.success(`Removed ${duplicateIds.length} duplicate attendee${duplicateIds.length === 1 ? "" : "s"} from the database.`);
+      setDuplicateDialogOpen(false);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["all-attendees"] }),
+        queryClient.invalidateQueries({ queryKey: ["all-inviters"] }),
+      ]);
+    } finally {
+      setDeletingDuplicates(false);
+    }
+  };
+
   const handleCreateAttendee = async () => {
     if (!newAttendee.full_name || !newAttendee.phone || !newAttendee.church_id) {
       toast.error("Name, Phone, and Church are required.");
+      return;
+    }
+
+    if (hasDuplicateAttendeeContact(programAttendees, newAttendee.phone)) {
+      toast.error("An attendee with this phone contact is already registered.");
       return;
     }
 
@@ -1756,6 +1795,14 @@ const SuperAdminDashboard = () => {
                   >
                     {showMaskedPreview ? <Eye className="h-4 w-4" /> : <EyeOff className="h-4 w-4" />}
                     {showMaskedPreview ? "Show Full Details" : "Preview Masked"}
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setDuplicateDialogOpen(true)}
+                    className="rounded-xl gap-1.5 text-xs h-11 border-amber-500/40 text-amber-300 hover:bg-amber-500/10"
+                  >
+                    <Trash2 className="h-4 w-4" /> Remove Duplicates
                   </Button>
                   <Button variant="outline" size="sm" onClick={() => exportAttendeeCSV(filteredAttendees, "attendees-follow-up")} className="rounded-xl gap-1.5 text-xs h-11">
                     <Download className="h-4 w-4" /> Export CSV
@@ -2732,6 +2779,14 @@ const SuperAdminDashboard = () => {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+      <DuplicateAttendeesDialog
+        open={duplicateDialogOpen}
+        onOpenChange={setDuplicateDialogOpen}
+        groups={duplicateGroups}
+        deleting={deletingDuplicates}
+        onDeleteDuplicates={handleDeleteDuplicates}
+        showChurchName
+      />
     </div>
   );
 };

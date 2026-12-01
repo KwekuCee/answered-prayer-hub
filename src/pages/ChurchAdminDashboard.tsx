@@ -19,8 +19,10 @@ import {
 import logo from "@/assets/logo.webp";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { NotificationsMenu } from "@/components/NotificationsMenu";
+import { DuplicateAttendeesDialog } from "@/components/admin/DuplicateAttendeesDialog";
 import { Checkbox } from "@/components/ui/checkbox";
 import { buildCsvContent, prepareAttendeeExportRows } from "@/utils/attendeeExport";
+import { findDuplicateAttendees, hasDuplicateAttendeeContact } from "@/utils/attendeeDuplicates";
 import { normalizePrivacyMode } from "@/utils/externalChurchAuth";
 import { formatInvitedByLabel } from "@/utils/registration";
 import { assignOwnChurch } from "@/lib/admin-church";
@@ -43,6 +45,8 @@ const ChurchAdminDashboard = () => {
   const [inviterAttendeeSearch, setInviterAttendeeSearch] = useState("");
   const [selectedInviterAttendeeIds, setSelectedInviterAttendeeIds] = useState<string[]>([]);
   const [confirmingSelected, setConfirmingSelected] = useState(false);
+  const [duplicateDialogOpen, setDuplicateDialogOpen] = useState(false);
+  const [deletingDuplicates, setDeletingDuplicates] = useState(false);
 
   // Pagination states
   const [attendeePage, setAttendeePage] = useState(1);
@@ -436,9 +440,45 @@ const ChurchAdminDashboard = () => {
     queryClient.invalidateQueries({ queryKey: ["attendees", churchId] });
   };
 
+  const duplicateGroups = useMemo(
+    () => findDuplicateAttendees(programAttendees),
+    [programAttendees]
+  );
+
+  const handleDeleteDuplicates = async (duplicateIds: string[]) => {
+    if (!churchId || duplicateIds.length === 0) return;
+    setDeletingDuplicates(true);
+    try {
+      const { error } = await supabase
+        .from("members")
+        .delete()
+        .eq("church_id", churchId)
+        .in("id", duplicateIds);
+
+      if (error) {
+        toast.error(error.message || "Failed to delete duplicate attendees.");
+        return;
+      }
+
+      toast.success(`Removed ${duplicateIds.length} duplicate attendee${duplicateIds.length === 1 ? "" : "s"} from the database.`);
+      setDuplicateDialogOpen(false);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["attendees", churchId] }),
+        queryClient.invalidateQueries({ queryKey: ["inviters", churchId] }),
+      ]);
+    } finally {
+      setDeletingDuplicates(false);
+    }
+  };
+
   const handleCreateAttendee = async () => {
     if (!churchId || !newAttendee.full_name || !newAttendee.phone) {
       toast.error("Full Name and Phone number are required.");
+      return;
+    }
+
+    if (hasDuplicateAttendeeContact(programAttendees, newAttendee.phone)) {
+      toast.error("An attendee with this phone contact is already registered.");
       return;
     }
 
@@ -1195,6 +1235,15 @@ const ChurchAdminDashboard = () => {
                     </SelectContent>
                   </Select>
                   <Button size="sm" variant="outline" onClick={handleConfirmAllPending} disabled={pendingCount === 0} className="rounded-xl text-xs h-10">Confirm All Pending</Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => setDuplicateDialogOpen(true)}
+                    className="rounded-xl gap-1.5 text-xs h-10 border-amber-500/40 text-amber-300 hover:bg-amber-500/10"
+                  >
+                    <Trash2 className="h-4 w-4" />
+                    Remove Duplicates
+                  </Button>
                   <Button variant="outline" size="sm" onClick={() => exportAttendeeCSV(filteredAttendees, "attendees-follow-up")} className="rounded-xl gap-1.5 text-xs h-10">
                     <Download className="h-4 w-4" /> CSV
                   </Button>
@@ -1422,6 +1471,14 @@ const ChurchAdminDashboard = () => {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+      {/* DIALOG 5: Duplicate Attendees */}
+      <DuplicateAttendeesDialog
+        open={duplicateDialogOpen}
+        onOpenChange={setDuplicateDialogOpen}
+        groups={duplicateGroups}
+        deleting={deletingDuplicates}
+        onDeleteDuplicates={handleDeleteDuplicates}
+      />
     </div>
   );
 };
