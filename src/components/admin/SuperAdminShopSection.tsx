@@ -344,20 +344,20 @@ export const SuperAdminShopSection: React.FC = () => {
     <div className="space-y-6 animate-fade-up">
       {/* Top KPI Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <Card className="bg-card/80 backdrop-blur-xl border-border/60 rounded-3xl p-5">
+        <Card className="bg-card border-border/60 rounded-3xl p-5">
           <p className="text-xs text-muted-foreground uppercase tracking-wider font-semibold">Active Products</p>
           <p className="text-3xl font-display font-bold text-foreground mt-1 tabular-nums">
             {products.filter((p) => p.is_active).length}
             <span className="text-sm font-normal text-muted-foreground ml-2">/ {products.length} listed</span>
           </p>
         </Card>
-        <Card className="bg-card/80 backdrop-blur-xl border-border/60 rounded-3xl p-5">
+        <Card className="bg-card border-border/60 rounded-3xl p-5">
           <p className="text-xs text-muted-foreground uppercase tracking-wider font-semibold">Total Orders</p>
           <p className="text-3xl font-display font-bold text-foreground mt-1 tabular-nums">
             {orders.length}
           </p>
         </Card>
-        <Card className="bg-card/80 backdrop-blur-xl border-gold/30 rounded-3xl p-5">
+        <Card className="bg-card border-gold/30 rounded-3xl p-5">
           <p className="text-xs text-muted-foreground uppercase tracking-wider font-semibold">Order Volume</p>
           <p className="text-3xl font-display font-bold text-gold mt-1 tabular-nums">
             {formatGHS(totalOrderValue)}
@@ -422,7 +422,7 @@ export const SuperAdminShopSection: React.FC = () => {
               const gallery = resolveProductGalleryUrls(product);
               const discount = getDiscountInfo(product);
               return (
-                <Card key={product.id} className="bg-card/80 backdrop-blur-xl border-border/60 rounded-3xl overflow-hidden flex flex-col">
+                <Card key={product.id} className="bg-card border-border/60 rounded-3xl overflow-hidden flex flex-col">
                   <div className="aspect-[16/10] bg-zinc-950 relative overflow-hidden">
                     <img
                       src={gallery[0] || resolveProductImageUrl(product)}
@@ -503,7 +503,7 @@ export const SuperAdminShopSection: React.FC = () => {
 
       {/* SUBTAB 2: ORDERS & PHYSICAL DELIVERY */}
       {subTab === "orders" && (
-        <Card className="bg-card/80 backdrop-blur-xl border-border/60 rounded-3xl overflow-hidden">
+        <Card className="bg-card border-border/60 rounded-3xl overflow-hidden">
           <CardHeader className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-border/50">
             <div>
               <CardTitle className="font-display text-xl">Customer Orders &amp; Manual Delivery</CardTitle>
@@ -647,7 +647,7 @@ export const SuperAdminShopSection: React.FC = () => {
 
       {/* SUBTAB 3: WHATSAPP & STORE CONFIGURATION */}
       {subTab === "config" && (
-        <Card className="bg-card/80 backdrop-blur-xl border-gold/30 rounded-3xl max-w-2xl">
+        <Card className="bg-card border-gold/30 rounded-3xl max-w-2xl">
           <CardHeader>
             <CardTitle className="font-display text-xl flex items-center gap-2">
               <MessageSquare className="w-5 h-5 text-emerald-400" /> WhatsApp Order Desk Configuration

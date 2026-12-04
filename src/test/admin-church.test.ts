@@ -1,5 +1,4 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { assignAdminChurch, assignChurchAdminRole, assignOwnChurch } from "@/lib/admin-church";
 
 const mocks = vi.hoisted(() => {
   const single = vi.fn();
@@ -12,7 +11,14 @@ const mocks = vi.hoisted(() => {
   return { single, select, eq, update, upsert, from, rpc };
 });
 
-vi.mock("@/integrations/supabase/client", () => ({ supabase: { from: mocks.from, rpc: mocks.rpc } }));
+vi.mock("@/integrations/supabase/client", () => ({
+  supabase: {
+    from: (...args: unknown[]) => mocks.from(...(args as [])),
+    rpc: (...args: unknown[]) => mocks.rpc(...(args as [])),
+  },
+}));
+
+import { assignAdminChurch, assignChurchAdminRole, assignOwnChurch } from "@/lib/admin-church";
 
 describe("administrator church assignment", () => {
   beforeEach(() => vi.clearAllMocks());

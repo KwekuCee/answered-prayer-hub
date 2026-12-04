@@ -48,7 +48,6 @@ const App = () => (
       <OfflineIndicator />
       <LiveQueryRefresh />
       <BrowserRouter>
-        <MobileAppNav />
         <RouteErrorBoundary>
           <Suspense
             fallback={
@@ -73,6 +72,7 @@ const App = () => (
               <Route path="*" element={<NotFound />} />
             </Routes>
           </Suspense>
+          <MobileAppNav />
         </RouteErrorBoundary>
       </BrowserRouter>
     </TooltipProvider>

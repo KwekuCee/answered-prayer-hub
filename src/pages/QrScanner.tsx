@@ -119,7 +119,7 @@ const QrScanner = () => {
 
     return (
         <div className="min-h-screen bg-navy flex flex-col items-center justify-center p-4">
-            <div className="w-full max-w-md bg-card/10 backdrop-blur-xl border border-border/50 rounded-3xl p-6 shadow-2xl relative overflow-hidden">
+            <div className="w-full max-w-md bg-zinc-950/95 border border-border/50 rounded-3xl p-6 shadow-2xl relative overflow-hidden">
 
                 <div className="flex items-center gap-4 mb-6 relative z-10">
                     <Button variant="outline" size="icon" onClick={() => navigate(-1)} className="rounded-full bg-navy/50 border-gold/30">
@@ -144,7 +144,7 @@ const QrScanner = () => {
                         }}
                     />
                     {processing && (
-                        <div className="absolute inset-0 bg-black/60 flex items-center justify-center backdrop-blur-[2px]">
+                        <div className="absolute inset-0 bg-black/80 flex items-center justify-center">
                             <span className="text-gold font-body font-bold animate-pulse">Processing...</span>
                         </div>
                     )}

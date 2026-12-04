@@ -128,9 +128,6 @@ const VerifyEmail = () => {
             <Navbar />
 
             <main className="flex-1 flex items-center justify-center p-4 relative overflow-hidden">
-                <div className="fixed top-1/4 left-0 w-[60%] h-[60%] bg-gold/5 rounded-full blur-[140px] pointer-events-none -z-10"></div>
-                <div className="fixed bottom-0 right-0 w-[50%] h-[50%] bg-indigo-500/5 rounded-full blur-[140px] pointer-events-none -z-10"></div>
-
                 <div className="w-full max-w-md relative z-10 animate-fade-up">
                     <div className="text-center mb-8">
                         <img src={logo} alt="Korle Bu Stands in Worship" loading="lazy" decoding="async" className="w-48 mx-auto mb-6" />
@@ -139,7 +136,7 @@ const VerifyEmail = () => {
                         </h1>
                     </div>
 
-                    <Card className="border border-border/50 bg-card/80 backdrop-blur-xl shadow-2xl rounded-3xl overflow-hidden">
+                    <Card className="border border-border/50 bg-card shadow-2xl rounded-3xl overflow-hidden">
                         <CardHeader className="text-center pb-2 pt-8">
                             {status === "verifying" && (
                                 <WorshipLoader size="md" className="mx-auto mb-4" srLabel="Verifying account" />
@@ -210,7 +207,7 @@ const VerifyEmail = () => {
                 </div>
             </main>
 
-            <footer className="py-8 border-t border-border/50 text-center bg-background/50 backdrop-blur-sm z-10 mt-auto">
+            <footer className="py-8 pb-28 lg:pb-8 border-t border-border/50 text-center bg-background z-10 mt-auto">
                 <p className="text-sm text-muted-foreground font-body font-medium">
                     © {new Date().getFullYear()} Korle Bu Stands in Worship. All rights reserved.
                 </p>

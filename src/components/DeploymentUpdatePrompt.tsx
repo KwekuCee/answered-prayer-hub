@@ -143,7 +143,7 @@ export const DeploymentUpdatePrompt: React.FC = () => {
       role="status"
       aria-live="polite"
       data-testid="deployment-update-prompt"
-      className="fixed bottom-4 left-4 right-4 sm:left-auto sm:right-6 sm:bottom-6 sm:w-[370px] z-[70] rounded-2xl border border-gold/45 bg-zinc-950/95 backdrop-blur-xl p-4 shadow-2xl shadow-black/60 animate-fade-up"
+      className="fixed bottom-24 left-4 right-4 sm:left-auto sm:right-6 lg:bottom-6 sm:w-[370px] z-[70] rounded-2xl border border-gold/45 bg-zinc-950 p-4 shadow-2xl shadow-black/60 animate-fade-up"
     >
       <div className="flex items-start gap-3">
         <div className="w-9 h-9 rounded-xl bg-gold/15 border border-gold/35 flex items-center justify-center shrink-0 mt-0.5">

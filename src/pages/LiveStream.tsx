@@ -437,13 +437,7 @@ const LiveStream = () => {
         <div className="min-h-screen lg:h-dvh lg:overflow-hidden bg-navy text-foreground flex flex-col selection:bg-gold/30 selection:text-gold-light">
             <Navbar />
 
-            <main className="flex-1 min-h-0 flex justify-center w-full pt-28 lg:pt-[118px] pb-4 lg:pb-6 px-3 md:px-4 lg:px-6 relative overflow-hidden">
-                {/* Abstract Background Elements */}
-                <div className="absolute inset-0 z-0 pointer-events-none">
-                    <div className="absolute top-1/4 left-1/4 w-96 h-96 bg-gold/5 rounded-full blur-[120px] animate-pulse-slow" />
-                    <div className="absolute bottom-1/4 right-1/4 w-96 h-96 bg-indigo-500/5 rounded-full blur-[120px] animate-pulse-slow" style={{ animationDelay: "2s" }} />
-                </div>
-
+            <main className="flex-1 min-h-0 flex justify-center w-full pt-28 lg:pt-[118px] pb-24 lg:pb-6 px-3 md:px-4 lg:px-6 relative overflow-hidden">
                 <div className="relative z-10 w-full max-w-[1800px] h-full min-h-0 flex flex-col lg:flex-row gap-4 lg:gap-6 items-stretch">
 
                     {/* Left Column: Video & Details (Only scrollable region on desktop) */}
@@ -488,7 +482,7 @@ const LiveStream = () => {
                         </div>
 
                         {/* Video Details / Description Box */}
-                        <div className="w-full shrink-0 bg-card/40 backdrop-blur-xl border border-border/30 rounded-xl md:rounded-2xl p-4 md:p-6 shadow-lg">
+                        <div className="w-full shrink-0 bg-card border border-border/30 rounded-xl md:rounded-2xl p-4 md:p-6 shadow-lg">
                             <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 mb-4">
                                 <div>
                                     <h1 className="text-2xl md:text-3xl font-display font-bold text-foreground leading-tight">
@@ -712,7 +706,7 @@ const LiveStream = () => {
 
             {/* Pre-watch Onboarding Modal */}
             <Dialog open={showOnboarding} onOpenChange={() => { }}>
-                <DialogContent className="sm:max-w-[425px] [&>button]:hidden bg-card/95 backdrop-blur-xl border-gold/20 shadow-2xl">
+                <DialogContent className="sm:max-w-[425px] [&>button]:hidden bg-card border-gold/20 shadow-2xl">
                     <Link to="/" className="absolute right-4 top-4 rounded-sm opacity-70 transition-opacity hover:opacity-100 z-50 text-foreground hover:bg-muted p-1 border border-border/50">
                         <X className="h-4 w-4" />
                         <span className="sr-only">Close and return to Homepage</span>

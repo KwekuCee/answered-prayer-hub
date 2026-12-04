@@ -31,7 +31,7 @@ class RouteErrorBoundary extends React.Component<
     if (this.state.hasError) {
       return (
         <div className="min-h-screen w-full flex flex-col items-center justify-center bg-background px-6 text-center">
-          <div className="max-w-md w-full rounded-3xl border border-gold/30 bg-card/85 backdrop-blur-xl p-8 shadow-2xl space-y-4">
+          <div className="max-w-md w-full rounded-3xl border border-gold/30 bg-card p-8 shadow-2xl space-y-4">
             <h1 className="font-display text-2xl font-bold text-foreground">
               Page Refresh Needed
             </h1>

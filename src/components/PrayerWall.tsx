@@ -286,10 +286,6 @@ export const PrayerWall: React.FC = () => {
 
   return (
     <section id="prayer-wall" className="py-24 px-4 bg-background relative overflow-hidden border-t border-border/40">
-      {/* Background glow effects */}
-      <div className="absolute top-1/4 left-1/4 w-[450px] h-[450px] bg-gold/5 rounded-full blur-[140px] pointer-events-none"></div>
-      <div className="absolute bottom-1/4 right-1/4 w-[400px] h-[400px] bg-indigo-500/5 rounded-full blur-[140px] pointer-events-none"></div>
-
       <div className="max-w-6xl mx-auto space-y-12 relative z-10">
         
         {/* Section Header */}
@@ -405,7 +401,7 @@ export const PrayerWall: React.FC = () => {
         </div>
 
         {/* Filter and Search Bar */}
-        <div className="flex flex-col md:flex-row gap-4 items-center justify-between bg-card/60 backdrop-blur-xl border border-border/50 p-4 rounded-2xl">
+        <div className="flex flex-col md:flex-row gap-4 items-center justify-between bg-card border border-border/50 p-4 rounded-2xl">
           {/* Categories */}
           <div className="flex items-center gap-1.5 overflow-x-auto w-full md:w-auto pb-2 md:pb-0 scrollbar-none">
             {CATEGORIES.map((cat) => (
@@ -444,7 +440,7 @@ export const PrayerWall: React.FC = () => {
             return (
               <Card
                 key={req.id}
-                className="bg-card/70 backdrop-blur-xl border-border/50 hover:border-gold/40 hover:shadow-gold/10 transition-all duration-300 rounded-3xl flex flex-col justify-between group overflow-hidden"
+                className="bg-card border-border/50 hover:border-gold/40 hover:shadow-gold/10 transition-all duration-300 rounded-3xl flex flex-col justify-between group overflow-hidden"
               >
                 <CardHeader className="pb-3">
                   <div className="flex items-center justify-between gap-2 mb-2">

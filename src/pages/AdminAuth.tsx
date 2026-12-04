@@ -183,9 +183,6 @@ const AdminAuth = () => {
 
   return (
     <div className="min-h-screen bg-background relative flex items-center justify-center p-4 selection:bg-gold/30 selection:text-gold">
-      {/* Background glow effects */}
-      <div className="fixed top-1/3 left-1/2 -translate-x-1/2 w-[550px] h-[550px] bg-gold/5 rounded-full blur-[150px] pointer-events-none"></div>
-
       <div className="w-full max-w-md relative z-10 space-y-6">
         <Link to="/" className="inline-flex items-center gap-2 text-gold hover:underline font-body text-sm transition-colors">
           <ArrowLeft className="h-4 w-4" /> Back to Homepage
@@ -208,7 +205,7 @@ const AdminAuth = () => {
           </TabsList>
 
           <TabsContent value="login">
-            <Card className="bg-card/80 backdrop-blur-xl border border-gold/30 rounded-3xl shadow-2xl overflow-hidden mt-3">
+            <Card className="bg-card border border-gold/30 rounded-3xl shadow-2xl overflow-hidden mt-3">
               <CardHeader className="pb-4 border-b border-border/40">
                 <CardTitle className="text-xl font-display font-bold text-foreground">Welcome Back</CardTitle>
                 <CardDescription className="text-muted-foreground font-body text-xs">Sign in with your authorized admin credentials</CardDescription>
@@ -249,7 +246,7 @@ const AdminAuth = () => {
           </TabsContent>
 
           <TabsContent value="register">
-            <Card className="bg-card/80 backdrop-blur-xl border border-gold/30 rounded-3xl shadow-2xl overflow-hidden mt-3">
+            <Card className="bg-card border border-gold/30 rounded-3xl shadow-2xl overflow-hidden mt-3">
               <CardHeader className="pb-4 border-b border-border/40">
                 <CardTitle className="text-xl font-display font-bold text-foreground">Create Admin Account</CardTitle>
                 <CardDescription className="text-muted-foreground font-body text-xs">Authorized church administrator registration</CardDescription>

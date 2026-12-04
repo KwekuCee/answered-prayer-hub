@@ -87,7 +87,7 @@ export const BusPointsSection = () => {
                 ) : busPoints && busPoints.length > 0 ? (
                     <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 items-start">
                         {/* Map View */}
-                        <div ref={mapContainerRef} className="bg-card/80 backdrop-blur-sm border border-border/50 rounded-3xl p-4 shadow-xl h-[500px] overflow-hidden sticky top-24 z-10">
+                        <div ref={mapContainerRef} className="bg-card border border-border/50 rounded-3xl p-4 shadow-xl h-[500px] overflow-hidden sticky top-24 z-10">
                             {shouldLoadMap ? (
                                 <ErrorBoundary>
                                     <Suspense fallback={<div className="w-full h-full flex items-center justify-center"><WorshipLoader size="sm" label="Loading Map..." /></div>}>
@@ -104,7 +104,7 @@ export const BusPointsSection = () => {
                         {/* List View */}
                         <div id="bus-list" className="space-y-4 max-h-[500px] lg:overflow-y-auto pr-2 custom-scrollbar">
                             {busPoints.map((bp: any) => (
-                                <Card key={bp.id} className="bg-card/80 backdrop-blur-sm border-border/50 hover:shadow-gold/20 hover:border-gold/50 transition-all duration-300 transform hover:-translate-y-1">
+                                <Card key={bp.id} className="bg-card border-border/50 hover:shadow-gold/20 hover:border-gold/50 transition-all duration-300 transform hover:-translate-y-1">
                                     <CardHeader className="py-4">
                                         <CardTitle className="font-display text-xl flex items-center justify-between">
                                             <div className="flex items-center gap-2">

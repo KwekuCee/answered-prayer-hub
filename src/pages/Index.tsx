@@ -46,7 +46,7 @@ const Index = () => {
       </ScrollRevealSection>
 
       {/* Footer */}
-      <footer className="py-10 border-t border-border text-center bg-background space-y-2 px-4">
+      <footer className="py-10 pb-36 lg:pb-10 border-t border-border text-center bg-background space-y-2 px-4">
         <p className="text-sm text-muted-foreground font-body">
           Program Inquiries:{" "}
           <a

@@ -71,7 +71,7 @@ export const TestimonialMarquee = () => {
                             key={testimonial.id || idx}
                             className="flex-[0_0_100%] sm:flex-[0_0_50%] md:flex-[0_0_33.33%] lg:flex-[0_0_25%] pl-4"
                         >
-                            <div className="bg-card/60 backdrop-blur-md border border-border/50 rounded-2xl p-6 shadow-sm hover:shadow-gold/20 hover:border-gold/30 transition-all duration-300 hover:-translate-y-2 h-full flex flex-col group">
+                            <div className="bg-card border border-border/50 rounded-2xl p-6 shadow-sm hover:shadow-gold/20 hover:border-gold/30 transition-all duration-300 hover:-translate-y-2 h-full flex flex-col group">
                                 <div className="flex items-start gap-3 mb-4">
                                     <CheckCircle2 className="h-6 w-6 text-green-500 mt-0.5 group-hover:scale-110 group-hover:text-gold transition-all duration-300 flex-shrink-0" />
                                     <div>
@@ -93,7 +93,7 @@ export const TestimonialMarquee = () => {
                     variant="outline"
                     size="icon"
                     onClick={scrollPrev}
-                    className="rounded-full bg-background/80 backdrop-blur-sm border-border hover:bg-card hover:text-gold w-10 h-10 shadow-lg"
+                    className="rounded-full bg-zinc-950/90 border-border hover:bg-card hover:text-gold w-10 h-10 shadow-lg"
                     aria-label="Previous Testimonial"
                 >
                     <ChevronLeft className="h-5 w-5" />
@@ -105,7 +105,7 @@ export const TestimonialMarquee = () => {
                     variant="outline"
                     size="icon"
                     onClick={scrollNext}
-                    className="rounded-full bg-background/80 backdrop-blur-sm border-border hover:bg-card hover:text-gold w-10 h-10 shadow-lg"
+                    className="rounded-full bg-zinc-950/90 border-border hover:bg-card hover:text-gold w-10 h-10 shadow-lg"
                     aria-label="Next Testimonial"
                 >
                     <ChevronRight className="h-5 w-5" />

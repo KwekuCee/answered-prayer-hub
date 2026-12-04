@@ -16,7 +16,7 @@ export const OfflineIndicator: React.FC = () => {
       role="status"
       aria-live="polite"
       data-testid="offline-sync-indicator"
-      className="fixed bottom-4 left-4 z-50 flex items-center gap-2.5 rounded-xl bg-zinc-900/95 border border-gold/40 backdrop-blur-md px-4 py-2.5 text-xs font-medium text-foreground shadow-2xl animate-fade-up max-w-[calc(100vw-2rem)]"
+      className="fixed bottom-24 left-4 lg:bottom-4 z-50 flex items-center gap-2.5 rounded-xl bg-zinc-900 border border-gold/40 px-4 py-2.5 text-xs font-medium text-foreground shadow-2xl animate-fade-up max-w-[calc(100vw-2rem)]"
     >
       {!isOnline ? (
         <>

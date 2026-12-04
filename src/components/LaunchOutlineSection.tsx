@@ -4,9 +4,6 @@ import { Calendar, MapPin, Users, Flame } from "lucide-react";
 export const LaunchOutlineSection = () => {
   return (
     <section className="py-24 px-4 bg-background relative overflow-hidden">
-      <div className="absolute top-1/3 left-0 w-96 h-96 bg-gold/5 rounded-full blur-[140px] pointer-events-none"></div>
-      <div className="absolute bottom-10 right-0 w-96 h-96 bg-indigo-500/5 rounded-full blur-[140px] pointer-events-none"></div>
-
       <div className="max-w-5xl mx-auto space-y-12 relative z-10">
         <div className="text-center space-y-4 animate-fade-down">
           <div className="inline-flex items-center gap-2 px-4 py-1.5 bg-gold/10 border border-gold/30 rounded-full text-xs font-semibold uppercase tracking-wider text-gold">
@@ -20,8 +17,7 @@ export const LaunchOutlineSection = () => {
           </p>
         </div>
 
-        <Card className="bg-card/80 backdrop-blur-xl border-border/50 shadow-2xl rounded-3xl p-8 md:p-12 relative overflow-hidden">
-          <div className="absolute -right-20 -bottom-20 w-60 h-60 bg-gold/10 rounded-full blur-3xl pointer-events-none"></div>
+        <Card className="bg-card border-border/50 shadow-2xl rounded-3xl p-8 md:p-12 relative overflow-hidden">
           
           <CardContent className="px-0 space-y-8 font-body text-muted-foreground text-base md:text-lg leading-relaxed">
             <p className="first-letter:text-5xl first-letter:font-display first-letter:font-bold first-letter:text-gold first-letter:float-left first-letter:mr-3">

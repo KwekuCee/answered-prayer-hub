@@ -103,7 +103,7 @@ export const PrayerPointsSection = () => {
                     </p>
                 </div>
 
-                <div className="bg-card/70 backdrop-blur-xl border border-border/60 shadow-2xl rounded-3xl p-8 md:p-12 animate-fade-up relative overflow-hidden">
+                <div className="bg-card border border-border/60 shadow-2xl rounded-3xl p-8 md:p-12 animate-fade-up relative overflow-hidden">
                     {/* Privacy Assurance Banner */}
                     <div className="mb-8 p-4 rounded-2xl bg-zinc-900/90 border border-gold/30 flex items-start gap-3.5">
                         <ShieldCheck className="w-6 h-6 text-gold shrink-0 mt-0.5" />
