@@ -3,11 +3,16 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { supabase } from "@/integrations/supabase/client";
+import { rawSupabase } from "@/integrations/supabase/client";
 import { submitWithBackgroundSync } from "@/integrations/supabase/offlineSubmit";
 import { toast } from "sonner";
 import { Music } from "lucide-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  createSupabaseDirectoryCaller,
+  fetchPublicChurchesWithCache,
+  getCachedPublicChurches,
+} from "@/utils/publicDirectoryCache";
 
 export const SpecialChoirForm = ({ onSuccess }: { onSuccess?: () => void }) => {
   const queryClient = useQueryClient();
@@ -27,15 +32,13 @@ export const SpecialChoirForm = ({ onSuccess }: { onSuccess?: () => void }) => {
 
   const { data: churches = [] } = useQuery({
     queryKey: ["churches-list"],
-    queryFn: async () => {
-      try {
-        const { data, error } = await supabase.rpc("list_public_churches" as any);
-        if (error) throw error;
-        return (data as { id: string; name: string; is_external: boolean }[]) || [];
-      } catch {
-        return [];
-      }
+    initialData: () => {
+      const cached = getCachedPublicChurches();
+      return cached.length > 0 ? cached : undefined;
     },
+    initialDataUpdatedAt: 0,
+    queryFn: () =>
+      fetchPublicChurchesWithCache(createSupabaseDirectoryCaller(rawSupabase as any)),
   });
 
   const handleSubmit = async (e: React.FormEvent) => {

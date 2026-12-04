@@ -26,6 +26,9 @@ import { findDuplicateAttendees, hasDuplicateAttendeeContact } from "@/utils/att
 import { normalizePrivacyMode } from "@/utils/externalChurchAuth";
 import { formatInvitedByLabel } from "@/utils/registration";
 import { assignOwnChurch } from "@/lib/admin-church";
+import { buildLiveInviterCounts, enrichInvitersWithLiveCounts } from "@/utils/churchAdminFilters";
+import { createSupabaseDirectoryCaller, fetchPublicChurchesWithCache } from "@/utils/publicDirectoryCache";
+import { chunkArray, fetchAllPaginated } from "@/utils/supabasePagination";
 import WorshipLoader from "@/components/WorshipLoader";
 
 type AttendeeFilter = "all" | "confirmed" | "unconfirmed";
@@ -107,7 +110,7 @@ const ChurchAdminDashboard = () => {
           .from("profiles")
           .select("church_id")
           .eq("user_id", user.id)
-          .single();
+          .maybeSingle();
 
         if (profileError) throw profileError;
 
@@ -129,10 +132,19 @@ const ChurchAdminDashboard = () => {
     queryKey: ["church-admin-church-options"],
     queryFn: async () => {
       try {
-        const { data } = await supabase.from("churches").select("id, name").order("name");
-        return data || [];
+        const directRows = await fetchAllPaginated<{ id: string; name: string }>(
+          async (from, to) =>
+            await supabase
+              .from("churches")
+              .select("id, name", { count: "exact" })
+              .order("name")
+              .range(from, to),
+          { pageSize: 1000 },
+        );
+        if (directRows.length > 0) return directRows;
+        return await fetchPublicChurchesWithCache(createSupabaseDirectoryCaller(supabase as any));
       } catch {
-        return [];
+        return await fetchPublicChurchesWithCache(createSupabaseDirectoryCaller(supabase as any));
       }
     },
   });
@@ -141,8 +153,15 @@ const ChurchAdminDashboard = () => {
     queryKey: ["all-programs"],
     queryFn: async () => {
       try {
-        const { data } = await supabase.from("programs").select("*").order("start_date", { ascending: false });
-        return data || [];
+        return await fetchAllPaginated(
+          async (from, to) =>
+            await supabase
+              .from("programs")
+              .select("*", { count: "exact" })
+              .order("start_date", { ascending: false })
+              .range(from, to),
+          { pageSize: 1000 },
+        );
       } catch {
         return [];
       }
@@ -154,13 +173,18 @@ const ChurchAdminDashboard = () => {
     queryFn: async () => {
       if (!churchId) return [];
       try {
-        const { data } = await supabase
-          .from("members")
-          .select("*, inviters(full_name)")
-          .eq("church_id", churchId)
-          .order("created_at", { ascending: false });
-        return data || [];
-      } catch {
+        return await fetchAllPaginated(
+          async (from, to) =>
+            await supabase
+              .from("members")
+              .select("*, inviters(full_name)", { count: "exact" })
+              .eq("church_id", churchId)
+              .order("created_at", { ascending: false })
+              .range(from, to),
+          { pageSize: 1000 },
+        );
+      } catch (err) {
+        console.error("Failed to load church attendees:", err);
         return [];
       }
     },
@@ -172,13 +196,18 @@ const ChurchAdminDashboard = () => {
     queryFn: async () => {
       if (!churchId) return [];
       try {
-        const { data } = await supabase
-          .from("inviters")
-          .select("*")
-          .eq("church_id", churchId)
-          .order("full_name");
-        return data || [];
-      } catch {
+        return await fetchAllPaginated(
+          async (from, to) =>
+            await supabase
+              .from("inviters")
+              .select("*", { count: "exact" })
+              .eq("church_id", churchId)
+              .order("full_name")
+              .range(from, to),
+          { pageSize: 1000 },
+        );
+      } catch (err) {
+        console.error("Failed to load church inviters:", err);
         return [];
       }
     },
@@ -237,20 +266,24 @@ const ChurchAdminDashboard = () => {
   const target = church?.target || 100;
   const progress = Math.round((confirmedCount / target) * 100);
 
+  const liveInviterCounts = useMemo(
+    () => buildLiveInviterCounts(inviters, programAttendees),
+    [inviters, programAttendees],
+  );
+
   const inviterLeaderboard = useMemo(() => {
     return inviters
       .map(inv => {
-        const myInvites = programAttendees.filter(m => m.inviter_id === inv.id);
-        const confirmed = myInvites.filter(m => m.confirmed).length;
+        const counts = liveInviterCounts.get(inv.id);
         return {
           name: inv.full_name,
-          invites: myInvites.length,
-          confirmed: confirmed,
+          invites: counts?.total ?? 0,
+          confirmed: counts?.confirmed ?? 0,
         };
       })
       .sort((a, b) => b.confirmed - a.confirmed)
       .slice(0, 5);
-  }, [inviters, programAttendees]);
+  }, [inviters, liveInviterCounts]);
 
   const filteredAttendees = useMemo(() => {
     return programAttendees.filter((m) => {
@@ -347,15 +380,17 @@ const ChurchAdminDashboard = () => {
     if (!churchId || ids.length === 0) return;
     setConfirmingSelected(true);
     try {
-      const { error } = await supabase
-        .from("members")
-        .update({ confirmed: true })
-        .eq("church_id", churchId)
-        .in("id", ids);
+      for (const idChunk of chunkArray(ids, 100)) {
+        const { error } = await supabase
+          .from("members")
+          .update({ confirmed: true })
+          .eq("church_id", churchId)
+          .in("id", idChunk);
 
-      if (error) {
-        toast.error("Failed to confirm selected attendees.");
-        return;
+        if (error) {
+          toast.error("Failed to confirm selected attendees.");
+          return;
+        }
       }
 
       toast.success(`${ids.length} attendee${ids.length === 1 ? "" : "s"} confirmed!`);
@@ -449,15 +484,17 @@ const ChurchAdminDashboard = () => {
     if (!churchId || duplicateIds.length === 0) return;
     setDeletingDuplicates(true);
     try {
-      const { error } = await supabase
-        .from("members")
-        .delete()
-        .eq("church_id", churchId)
-        .in("id", duplicateIds);
+      for (const idChunk of chunkArray(duplicateIds, 100)) {
+        const { error } = await supabase
+          .from("members")
+          .delete()
+          .eq("church_id", churchId)
+          .in("id", idChunk);
 
-      if (error) {
-        toast.error(error.message || "Failed to delete duplicate attendees.");
-        return;
+        if (error) {
+          toast.error(error.message || "Failed to delete duplicate attendees.");
+          return;
+        }
       }
 
       toast.success(`Removed ${duplicateIds.length} duplicate attendee${duplicateIds.length === 1 ? "" : "s"} from the database.`);
@@ -933,7 +970,7 @@ const ChurchAdminDashboard = () => {
                   <Button onClick={() => setIsAddingInviter(true)} className="bg-gradient-gold text-navy font-bold rounded-2xl gap-2 shadow-gold hover:shadow-gold/80 h-11 px-5">
                     <PlusCircle className="h-4 w-4" /> Add Inviter
                   </Button>
-                  <Button variant="outline" onClick={() => exportCSV(inviters as any, "inviters")} className="border-border/60 rounded-2xl gap-2 h-11">
+                  <Button variant="outline" onClick={() => exportCSV(enrichInvitersWithLiveCounts(inviters as any, liveInviterCounts) as any, "inviters")} className="border-border/60 rounded-2xl gap-2 h-11">
                     <Download className="h-4 w-4" /> Export CSV
                   </Button>
                 </div>
@@ -953,7 +990,9 @@ const ChurchAdminDashboard = () => {
                       </TableRow>
                     </TableHeader>
                     <TableBody>
-                      {paginatedInviters.map((inv) => (
+                      {paginatedInviters.map((inv) => {
+                        const liveCounts = liveInviterCounts.get(inv.id);
+                        return (
                         <TableRow
                           key={inv.id}
                           onClick={() => {
@@ -973,12 +1012,12 @@ const ChurchAdminDashboard = () => {
                           <TableCell className="text-sm text-foreground">{inv.phone || "—"}</TableCell>
                           <TableCell className="text-center">
                             <Badge variant="outline" className="border-gold/40 text-gold bg-gold/5">
-                              {inv.invite_count || 0}
+                              {liveCounts?.total ?? inv.invite_count ?? 0}
                             </Badge>
                           </TableCell>
                           <TableCell className="text-center">
                             <Badge variant="outline" className="border-emerald-500/40 text-emerald-400 bg-emerald-500/10">
-                              {inv.confirmed_count || 0}
+                              {liveCounts?.confirmed ?? inv.confirmed_count ?? 0}
                             </Badge>
                           </TableCell>
                           <TableCell className="text-center" onClick={(e) => e.stopPropagation()}>
@@ -992,7 +1031,8 @@ const ChurchAdminDashboard = () => {
                             </div>
                           </TableCell>
                         </TableRow>
-                      ))}
+                        );
+                      })}
 
                       {filteredInviters.length === 0 && (
                         <TableRow>
@@ -1345,7 +1385,7 @@ const ChurchAdminDashboard = () => {
               {[
                 { label: "Export All Attendees", desc: "Download full database of registered attendees for your church", onClick: () => exportAttendeeCSV(programAttendees, "attendees-follow-up") },
                 { label: "Export Pending Only", desc: "Download records awaiting verification and follow-up", onClick: () => exportAttendeeCSV(programAttendees.filter(m => !m.confirmed), "pending-attendees-follow-up") },
-                { label: "Export Inviter Roster", desc: "Download all inviter profiles and mobilization stats", onClick: () => exportCSV(inviters as any, "inviters") },
+                { label: "Export Inviter Roster", desc: "Download all inviter profiles and mobilization stats", onClick: () => exportCSV(enrichInvitersWithLiveCounts(inviters as any, liveInviterCounts) as any, "inviters") },
               ].map((item) => (
                 <Card
                   key={item.label}

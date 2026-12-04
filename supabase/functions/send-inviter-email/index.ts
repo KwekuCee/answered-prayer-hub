@@ -173,9 +173,7 @@ serve(async (req) => {
     const rawMemberIds = Array.isArray(body?.memberIds) ? body.memberIds : [];
     const batchMemberIds = Array.from(
       new Set(
-        rawMemberIds
-          .filter((id: unknown): id is string => typeof id === "string" && UUID_REGEX.test(id))
-          .slice(0, 500),
+        rawMemberIds.filter((id: unknown): id is string => typeof id === "string" && UUID_REGEX.test(id)),
       ),
     );
     const inviterId = typeof body?.inviterId === "string" && UUID_REGEX.test(body.inviterId) ? body.inviterId : undefined;
@@ -207,14 +205,31 @@ serve(async (req) => {
       return jsonResponse({ success: true, churchAlertDrain });
     }
 
-    // Case 2: Single or batch member registration
+    // Case 2: Single or batch member registration (chunked lookups for unlimited batches)
     const targetIds = batchMemberIds.length > 0 ? batchMemberIds : [singleMemberId!];
-    const { data: memberRows, error: memberError } = await adminClient
-      .from("members")
-      .select("id, full_name, inviter_id, created_at, inviter_notified_at")
-      .in("id", targetIds);
+    const memberRows: Array<{
+      id: string;
+      full_name: string;
+      inviter_id: string | null;
+      created_at: string;
+      inviter_notified_at: string | null;
+    }> = [];
+    for (let i = 0; i < targetIds.length; i += 100) {
+      const idChunk = targetIds.slice(i, i + 100);
+      const { data: chunkRows, error: chunkError } = await adminClient
+        .from("members")
+        .select("id, full_name, inviter_id, created_at, inviter_notified_at")
+        .in("id", idChunk);
 
-    if (memberError || !memberRows || memberRows.length === 0) {
+      if (chunkError) {
+        return jsonResponse({ error: "Member record lookup failed" }, 500);
+      }
+      if (chunkRows?.length) {
+        memberRows.push(...chunkRows);
+      }
+    }
+
+    if (memberRows.length === 0) {
       return jsonResponse({ error: "Member record not found" }, 404);
     }
 
@@ -229,14 +244,22 @@ serve(async (req) => {
     }
 
     const claimIds = freshUnnotified.map((m) => m.id);
-    const { data: claimed } = await adminClient
-      .from("members")
-      .update({ inviter_notified_at: new Date().toISOString() })
-      .in("id", claimIds)
-      .is("inviter_notified_at", null)
-      .select("id, full_name, inviter_id");
+    const claimed: Array<{ id: string; full_name: string; inviter_id: string | null }> = [];
+    const notifiedTimestamp = new Date().toISOString();
+    for (let i = 0; i < claimIds.length; i += 100) {
+      const idChunk = claimIds.slice(i, i + 100);
+      const { data: claimedChunk } = await adminClient
+        .from("members")
+        .update({ inviter_notified_at: notifiedTimestamp })
+        .in("id", idChunk)
+        .is("inviter_notified_at", null)
+        .select("id, full_name, inviter_id");
+      if (claimedChunk?.length) {
+        claimed.push(...claimedChunk);
+      }
+    }
 
-    if (!claimed || claimed.length === 0) {
+    if (claimed.length === 0) {
       const churchAlertDrain = await wakeChurchEmailAlertsDrain(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, adminClient, RESEND_API_KEY, RESEND_FROM_EMAIL);
       return jsonResponse({ success: true, skipped: true, churchAlertDrain });
     }

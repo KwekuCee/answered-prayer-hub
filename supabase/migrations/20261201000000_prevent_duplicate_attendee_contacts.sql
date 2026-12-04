@@ -145,8 +145,8 @@ BEGIN
   IF p_contacts IS NULL OR jsonb_typeof(p_contacts) <> 'array' THEN
     RAISE EXCEPTION 'Contacts payload must be a JSON array';
   END IF;
-  IF jsonb_array_length(p_contacts) < 1 OR jsonb_array_length(p_contacts) > 500 THEN
-    RAISE EXCEPTION 'Provide between 1 and 500 contacts per batch';
+  IF jsonb_array_length(p_contacts) < 1 THEN
+    RAISE EXCEPTION 'Provide at least 1 contact to register';
   END IF;
 
   IF p_inviter_id IS NOT NULL THEN

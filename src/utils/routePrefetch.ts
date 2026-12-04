@@ -1,5 +1,6 @@
 import { rawSupabase } from "@/integrations/supabase/client";
 import {
+  createSupabaseDirectoryCaller,
   fetchPublicChurchesWithCache,
   fetchPublicInvitersWithCache,
 } from "@/utils/publicDirectoryCache";
@@ -21,8 +22,7 @@ function warmPublicRegistrationDirectory(): void {
   if (directoryWarmed) return;
   if (typeof navigator !== "undefined" && navigator.onLine === false) return;
   directoryWarmed = true;
-  const callRpc = (fnName: "list_public_churches" | "list_public_inviters") =>
-    (rawSupabase as any).rpc(fnName);
+  const callRpc = createSupabaseDirectoryCaller(rawSupabase as any);
   void Promise.allSettled([
     fetchPublicChurchesWithCache(callRpc),
     fetchPublicInvitersWithCache(callRpc),

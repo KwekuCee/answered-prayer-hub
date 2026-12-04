@@ -13,11 +13,13 @@ import { QRCodeCanvas } from "qrcode.react";
 import { BookUser, CheckCircle2, ClipboardPaste, Download, FileUp, Plus, Smartphone, Trash2, Users, X } from "lucide-react";
 import { BIRTHDAY_MONTHS, buildBirthdayDateString, getDaysInBirthdayMonth } from "@/utils/birthday";
 import {
+  createSupabaseDirectoryCaller,
   fetchPublicChurchesWithCache,
   fetchPublicInvitersWithCache,
   getCachedPublicChurches,
   getCachedPublicInviters,
 } from "@/utils/publicDirectoryCache";
+import { chunkArray } from "@/utils/supabasePagination";
 import {
   SELF_INVITE_VALUE,
   buildChurchOptions,
@@ -70,7 +72,7 @@ const RegistrationForm = () => {
     },
     initialDataUpdatedAt: 0,
     queryFn: () =>
-      fetchPublicChurchesWithCache((fnName) => (rawSupabase as any).rpc(fnName)),
+      fetchPublicChurchesWithCache(createSupabaseDirectoryCaller(rawSupabase as any)),
   });
 
   const { data: inviters = [] } = useQuery<PublicInviterOption[]>({
@@ -81,7 +83,7 @@ const RegistrationForm = () => {
     },
     initialDataUpdatedAt: 0,
     queryFn: () =>
-      fetchPublicInvitersWithCache((fnName) => (rawSupabase as any).rpc(fnName)),
+      fetchPublicInvitersWithCache(createSupabaseDirectoryCaller(rawSupabase as any)),
   });
 
   const [form, setForm] = useState({
@@ -274,64 +276,122 @@ const RegistrationForm = () => {
         phone: c.phone.trim(),
       }));
 
-      const syncResult = await submitWithBackgroundSync<any>({
-        formType: "member_registration",
-        label: `Phonebook Import (${cleanContacts.length} Attendees)`,
-        operation: "rpc",
-        target: "register_members_batch",
-        payload: {
-          p_inviter_id: target.inviterId,
-          p_contacts: cleanContacts,
-          p_church_id: target.churchId,
-        },
-        executeOnline: async () => {
-          const batchRes = await (rawSupabase as any).rpc("register_members_batch", {
+      const contactChunks = chunkArray(cleanContacts, 250);
+      const allReturnedIds: string[] = [];
+      let totalInsertedCount = 0;
+      let totalSkippedDuplicatesCount = 0;
+      let queuedChunks = 0;
+      let queuedContactCount = 0;
+
+      for (let chunkIndex = 0; chunkIndex < contactChunks.length; chunkIndex += 1) {
+        const contactChunk = contactChunks[chunkIndex];
+        const chunkLabel =
+          contactChunks.length > 1
+            ? `Phonebook Import Part ${chunkIndex + 1}/${contactChunks.length} (${contactChunk.length} Attendees)`
+            : `Phonebook Import (${contactChunk.length} Attendees)`;
+
+        const syncResult = await submitWithBackgroundSync<any>({
+          formType: "member_registration",
+          label: chunkLabel,
+          operation: "rpc",
+          target: "register_members_batch",
+          payload: {
             p_inviter_id: target.inviterId,
-            p_contacts: cleanContacts,
+            p_contacts: contactChunk,
             p_church_id: target.churchId,
-          });
+          },
+          executeOnline: async () => {
+            const batchRes = await (rawSupabase as any).rpc("register_members_batch", {
+              p_inviter_id: target.inviterId,
+              p_contacts: contactChunk,
+              p_church_id: target.churchId,
+            });
 
-          if (!batchRes.error) {
-            return batchRes;
-          }
-
-          if (isMissingBatchRpcError(batchRes.error)) {
-            const fallbackIds: string[] = [];
-            for (const contact of cleanContacts) {
-              const singleRes = await (rawSupabase as any).rpc("register_member", {
-                p_full_name: contact.fullName,
-                p_phone: contact.phone,
-                p_inviter_id: target.inviterId,
-                p_email: null,
-                p_occupation: null,
-                p_location: null,
-                p_date_of_birth: null,
-                p_church_id: target.churchId,
-              });
-              if (singleRes.error) {
-                return { data: null, error: singleRes.error };
-              }
-              if (singleRes.data) {
-                fallbackIds.push(String(singleRes.data));
-              }
+            if (!batchRes.error) {
+              return batchRes;
             }
-            return {
-              data: {
-                insertedCount: fallbackIds.length,
-                memberIds: fallbackIds,
-              },
-              error: null,
-            };
-          }
 
-          return batchRes;
-        },
-      });
+            if (isMissingBatchRpcError(batchRes.error)) {
+              const fallbackIds: string[] = [];
+              let fallbackSkippedDuplicates = 0;
+              for (const contact of contactChunk) {
+                const singleRes = await (rawSupabase as any).rpc("register_member", {
+                  p_full_name: contact.fullName,
+                  p_phone: contact.phone,
+                  p_inviter_id: target.inviterId,
+                  p_email: null,
+                  p_occupation: null,
+                  p_location: null,
+                  p_date_of_birth: null,
+                  p_church_id: target.churchId,
+                });
+                if (singleRes.error) {
+                  const errMsg = String((singleRes.error as { message?: unknown })?.message ?? "");
+                  if (/already registered/i.test(errMsg)) {
+                    fallbackSkippedDuplicates += 1;
+                    continue;
+                  }
+                  return { data: null, error: singleRes.error };
+                }
+                if (singleRes.data) {
+                  fallbackIds.push(String(singleRes.data));
+                }
+              }
+              return {
+                data: {
+                  insertedCount: fallbackIds.length,
+                  skippedDuplicatesCount: fallbackSkippedDuplicates,
+                  memberIds: fallbackIds,
+                },
+                error: null,
+              };
+            }
 
-      if (syncResult.status === "queued") {
-        toast.success("Saved offline! Your imported contacts are queued.", {
-          description: "They will automatically sync to Supabase as soon as connectivity returns.",
+            return batchRes;
+          },
         });
+
+        if (syncResult.status === "queued") {
+          queuedChunks += 1;
+          queuedContactCount += contactChunk.length;
+          continue;
+        }
+
+        const chunkIds = Array.isArray(syncResult.data?.memberIds)
+          ? (syncResult.data.memberIds as string[])
+          : [];
+        const chunkInserted =
+          syncResult.data?.insertedCount !== undefined
+            ? Number(syncResult.data.insertedCount)
+            : chunkIds.length;
+        const chunkSkipped = Number(syncResult.data?.skippedDuplicatesCount || 0);
+
+        allReturnedIds.push(...chunkIds);
+        totalInsertedCount += chunkInserted;
+        totalSkippedDuplicatesCount += chunkSkipped;
+      }
+
+      if (queuedChunks > 0) {
+        if (allReturnedIds.length > 0) {
+          void queryClient.invalidateQueries({ queryKey: ["all-attendees"] });
+          void queryClient.invalidateQueries({ queryKey: ["attendees"] });
+          void queryClient.invalidateQueries({ queryKey: ["inviters"] });
+          void queryClient.invalidateQueries({ queryKey: ["all-inviters"] });
+          const { error: partialEmailError } = await supabase.functions.invoke("send-inviter-email", {
+            body: { memberIds: allReturnedIds },
+          });
+          if (partialEmailError) {
+            console.error("Partial batch notification email failed:", partialEmailError);
+          }
+        }
+        toast.success(
+          totalInsertedCount > 0
+            ? `${totalInsertedCount} contacts uploaded and ${queuedContactCount} queued offline.`
+            : "Saved offline! Your imported contacts are queued.",
+          {
+            description: "Queued contacts will automatically sync to Supabase as soon as connectivity returns.",
+          },
+        );
         setBatchResult({
           count: cleanContacts.length,
           inviterName: inviterLabel,
@@ -342,40 +402,33 @@ const RegistrationForm = () => {
         return;
       }
 
-      const returnedIds = Array.isArray(syncResult.data?.memberIds)
-        ? (syncResult.data.memberIds as string[])
-        : [];
-      const insertedCount =
-        syncResult.data?.insertedCount !== undefined
-          ? Number(syncResult.data.insertedCount)
-          : returnedIds.length;
-      const skippedDuplicatesCount = Number(syncResult.data?.skippedDuplicatesCount || 0);
-
       void queryClient.invalidateQueries({ queryKey: ["all-attendees"] });
       void queryClient.invalidateQueries({ queryKey: ["attendees"] });
+      void queryClient.invalidateQueries({ queryKey: ["inviters"] });
+      void queryClient.invalidateQueries({ queryKey: ["all-inviters"] });
 
-      if (returnedIds.length > 0) {
+      if (allReturnedIds.length > 0) {
         const { error: emailError } = await supabase.functions.invoke("send-inviter-email", {
-          body: { memberIds: returnedIds },
+          body: { memberIds: allReturnedIds },
         });
         if (emailError) {
           console.error("Batch notification email failed:", emailError);
         }
       }
 
-      if (insertedCount === 0 && skippedDuplicatesCount > 0) {
+      if (totalInsertedCount === 0 && totalSkippedDuplicatesCount > 0) {
         toast.info(
-          `All ${skippedDuplicatesCount} contact${skippedDuplicatesCount === 1 ? " is" : "s are"} already registered in the system.`
+          `All ${totalSkippedDuplicatesCount} contact${totalSkippedDuplicatesCount === 1 ? " is" : "s are"} already registered in the system.`,
         );
-      } else if (skippedDuplicatesCount > 0) {
+      } else if (totalSkippedDuplicatesCount > 0) {
         toast.success(
-          `${insertedCount} contacts registered on behalf of ${inviterObj?.full_name || "Self-Invite"}! (${skippedDuplicatesCount} duplicate${skippedDuplicatesCount === 1 ? "" : "s"} skipped)`
+          `${totalInsertedCount} contacts registered on behalf of ${inviterObj?.full_name || "Self-Invite"}! (${totalSkippedDuplicatesCount} duplicate${totalSkippedDuplicatesCount === 1 ? "" : "s"} skipped)`,
         );
       } else {
-        toast.success(`${insertedCount} contacts registered on behalf of ${inviterObj?.full_name || "Self-Invite"}!`);
+        toast.success(`${totalInsertedCount} contacts registered on behalf of ${inviterObj?.full_name || "Self-Invite"}!`);
       }
       setBatchResult({
-        count: insertedCount,
+        count: totalInsertedCount,
         inviterName: inviterLabel,
       });
       setImportedContacts([]);

@@ -9,6 +9,7 @@ import { toast } from "sonner";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { BIRTHDAY_MONTHS, buildBirthdayDateString, getDaysInBirthdayMonth } from "@/utils/birthday";
 import {
+  createSupabaseDirectoryCaller,
   fetchPublicInvitersWithCache,
   getCachedPublicInviters,
 } from "@/utils/publicDirectoryCache";
@@ -30,8 +31,8 @@ const MemberRegistrationForm = () => {
     },
     initialDataUpdatedAt: 0,
     queryFn: async () => {
-      const rows = await fetchPublicInvitersWithCache((fnName) =>
-        (rawSupabase as any).rpc(fnName),
+      const rows = await fetchPublicInvitersWithCache(
+        createSupabaseDirectoryCaller(rawSupabase as any),
       );
       return rows.map((i) => ({
         ...i,

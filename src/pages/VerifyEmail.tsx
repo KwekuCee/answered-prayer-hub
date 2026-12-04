@@ -10,6 +10,7 @@ import Navbar from "@/components/Navbar";
 import WorshipLoader from "@/components/WorshipLoader";
 import { supabase } from "@/integrations/supabase/client";
 import { assignOwnChurch } from "@/lib/admin-church";
+import { createSupabaseDirectoryCaller, fetchPublicChurchesWithCache } from "@/utils/publicDirectoryCache";
 import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
 
@@ -24,11 +25,7 @@ const VerifyEmail = () => {
 
     const { data: churches = [] } = useQuery({
         queryKey: ["churches-list"],
-        queryFn: async () => {
-            const { data, error } = await supabase.rpc("list_public_churches" as any);
-            if (error) throw error;
-            return (data as { id: string; name: string }[]) || [];
-        },
+        queryFn: () => fetchPublicChurchesWithCache(createSupabaseDirectoryCaller(supabase as any)),
         enabled: status === "onboarding" || status === "success",
     });
 

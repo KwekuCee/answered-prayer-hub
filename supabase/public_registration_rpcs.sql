@@ -30,6 +30,20 @@ $$;
 REVOKE ALL ON FUNCTION public.list_public_inviters(), public.list_public_churches() FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.list_public_inviters(), public.list_public_churches() TO anon, authenticated, service_role;
 
+CREATE OR REPLACE FUNCTION public.normalize_phone_digits(p_phone text)
+RETURNS text LANGUAGE plpgsql IMMUTABLE SET search_path = public AS $$
+DECLARE
+  v_digits text := regexp_replace(COALESCE(p_phone, ''), '\D', '', 'g');
+BEGIN
+  IF v_digits = '' THEN
+    RETURN '';
+  END IF;
+  IF length(v_digits) = 12 AND left(v_digits, 3) = '233' THEN
+    RETURN '0' || substr(v_digits, 4);
+  END IF;
+  RETURN v_digits;
+END $$;
+
 DROP FUNCTION IF EXISTS public.register_member(text, text, uuid, text, text, text, date);
 DROP FUNCTION IF EXISTS public.register_member(text, text, uuid, text, text, text, date, uuid);
 CREATE OR REPLACE FUNCTION public.register_member(
@@ -48,6 +62,7 @@ DECLARE
   v_inviter_name text;
   new_id uuid;
   current_program uuid;
+  v_norm_phone text;
 BEGIN
   IF p_full_name IS NULL OR length(btrim(p_full_name)) NOT BETWEEN 1 AND 200
      OR p_phone IS NULL OR length(btrim(p_phone)) NOT BETWEEN 3 AND 50 THEN
@@ -74,6 +89,15 @@ BEGIN
   END IF;
 
   SELECT id INTO current_program FROM public.programs WHERE is_active LIMIT 1;
+
+  v_norm_phone := public.normalize_phone_digits(p_phone);
+  IF v_norm_phone <> '' AND EXISTS (
+    SELECT 1 FROM public.members m
+    WHERE public.normalize_phone_digits(m.phone) = v_norm_phone
+      AND (current_program IS NULL OR m.program_id IS NULL OR m.program_id = current_program)
+  ) THEN
+    RAISE EXCEPTION 'An attendee with this phone contact is already registered.';
+  END IF;
 
   INSERT INTO public.members (
     full_name, phone, email, occupation, location, date_of_birth,
@@ -139,15 +163,17 @@ DECLARE
   elem jsonb;
   v_name text;
   v_phone text;
+  v_norm_phone text;
   v_new_id uuid;
   v_ids uuid[] := ARRAY[]::uuid[];
+  v_skipped_duplicates integer := 0;
   v_batch_key uuid := gen_random_uuid();
 BEGIN
   IF p_contacts IS NULL OR jsonb_typeof(p_contacts) <> 'array' THEN
     RAISE EXCEPTION 'Contacts payload must be a JSON array';
   END IF;
-  IF jsonb_array_length(p_contacts) < 1 OR jsonb_array_length(p_contacts) > 500 THEN
-    RAISE EXCEPTION 'Provide between 1 and 500 contacts per batch';
+  IF jsonb_array_length(p_contacts) < 1 THEN
+    RAISE EXCEPTION 'Provide at least 1 contact to register';
   END IF;
 
   IF p_inviter_id IS NOT NULL THEN
@@ -178,6 +204,16 @@ BEGIN
 
     IF length(v_name) NOT BETWEEN 1 AND 200 OR length(v_phone) NOT BETWEEN 3 AND 50 THEN
       RAISE EXCEPTION 'Each imported contact must include a valid name and phone number';
+    END IF;
+
+    v_norm_phone := public.normalize_phone_digits(v_phone);
+    IF v_norm_phone <> '' AND EXISTS (
+      SELECT 1 FROM public.members m
+      WHERE public.normalize_phone_digits(m.phone) = v_norm_phone
+        AND (current_program IS NULL OR m.program_id IS NULL OR m.program_id = current_program)
+    ) THEN
+      v_skipped_duplicates := v_skipped_duplicates + 1;
+      CONTINUE;
     END IF;
 
     INSERT INTO public.members (
@@ -222,6 +258,7 @@ BEGIN
 
   RETURN jsonb_build_object(
     'insertedCount', COALESCE(array_length(v_ids, 1), 0),
+    'skippedDuplicatesCount', v_skipped_duplicates,
     'memberIds', to_jsonb(v_ids),
     'churchId', chosen_church,
     'inviterId', p_inviter_id
@@ -516,6 +553,226 @@ END $$;
 DROP TRIGGER IF EXISTS protect_profile_scope ON public.profiles;
 CREATE TRIGGER protect_profile_scope BEFORE UPDATE ON public.profiles FOR EACH ROW EXECUTE FUNCTION public.protect_profile_scope();
 REVOKE ALL ON FUNCTION public.protect_profile_scope() FROM PUBLIC, anon, authenticated;
+
+CREATE OR REPLACE FUNCTION public.handle_new_user()
+RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+DECLARE
+  v_admin_code text := btrim(COALESCE(NEW.raw_user_meta_data->>'admin_auth_code', ''));
+  v_full_name text := COALESCE(NEW.raw_user_meta_data->>'full_name', '');
+  v_username text := COALESCE(NULLIF(btrim(COALESCE(NEW.raw_user_meta_data->>'username', '')), ''), NEW.id::text);
+  v_phone text := NULLIF(btrim(COALESCE(NEW.raw_user_meta_data->>'phone', '')), '');
+BEGIN
+  INSERT INTO public.profiles (user_id, full_name, username, email, phone)
+  VALUES (NEW.id, v_full_name, v_username, COALESCE(NEW.email, ''), v_phone)
+  ON CONFLICT (user_id) DO UPDATE
+  SET phone = COALESCE(NULLIF(btrim(public.profiles.phone), ''), EXCLUDED.phone);
+
+  IF v_admin_code = 'KSW2026' THEN
+    INSERT INTO public.user_roles (user_id, role)
+    VALUES (NEW.id, 'church_admin')
+    ON CONFLICT (user_id, role) DO NOTHING;
+
+    INSERT INTO public.audit_logs (user_id, action, target_type, target_id, details)
+    VALUES (NEW.id, 'CHURCH_ADMIN_REGISTERED', 'profile', NEW.id::text, 'Registered church admin account');
+  END IF;
+
+  RETURN NEW;
+END $$;
+REVOKE ALL ON FUNCTION public.handle_new_user() FROM PUBLIC, anon, authenticated;
+DROP TRIGGER IF EXISTS on_auth_user_created ON auth.users;
+CREATE TRIGGER on_auth_user_created AFTER INSERT ON auth.users FOR EACH ROW EXECUTE FUNCTION public.handle_new_user();
+
+DROP FUNCTION IF EXISTS public.claim_church_admin_role(text);
+DROP FUNCTION IF EXISTS public.claim_church_admin_role(text, text);
+CREATE OR REPLACE FUNCTION public.claim_church_admin_role(p_auth_code text DEFAULT NULL, p_phone text DEFAULT NULL)
+RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+DECLARE
+  v_uid uuid := auth.uid();
+  v_email text;
+  v_meta jsonb;
+  v_meta_code text;
+  v_submitted_code text := btrim(COALESCE(p_auth_code, ''));
+  v_phone text;
+BEGIN
+  IF v_uid IS NULL THEN
+    RAISE EXCEPTION 'Authentication required';
+  END IF;
+
+  SELECT email, COALESCE(raw_user_meta_data, '{}'::jsonb)
+  INTO v_email, v_meta
+  FROM auth.users
+  WHERE id = v_uid;
+
+  v_phone := COALESCE(NULLIF(btrim(COALESCE(p_phone, '')), ''), NULLIF(btrim(COALESCE(v_meta->>'phone', '')), ''));
+
+  INSERT INTO public.profiles (user_id, full_name, username, email, phone)
+  VALUES (
+    v_uid,
+    COALESCE(v_meta->>'full_name', ''),
+    COALESCE(NULLIF(btrim(COALESCE(v_meta->>'username', '')), ''), v_uid::text),
+    COALESCE(v_email, ''),
+    v_phone
+  )
+  ON CONFLICT (user_id) DO UPDATE
+  SET phone = COALESCE(NULLIF(btrim(public.profiles.phone), ''), EXCLUDED.phone);
+
+  IF public.has_role(v_uid, 'super_admin') OR public.has_role(v_uid, 'church_admin') THEN
+    RETURN true;
+  END IF;
+
+  v_meta_code := btrim(COALESCE(v_meta->>'admin_auth_code', ''));
+  IF v_meta_code <> 'KSW2026' AND v_submitted_code <> 'KSW2026' THEN
+    RETURN false;
+  END IF;
+
+  INSERT INTO public.user_roles (user_id, role)
+  VALUES (v_uid, 'church_admin')
+  ON CONFLICT (user_id, role) DO NOTHING;
+
+  INSERT INTO public.audit_logs (user_id, action, target_type, target_id, details)
+  VALUES (v_uid, 'CHURCH_ADMIN_ROLE_CLAIMED', 'profile', v_uid::text, 'Activated church_admin role on login');
+
+  RETURN true;
+END $$;
+REVOKE ALL ON FUNCTION public.claim_church_admin_role(text, text) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.claim_church_admin_role(text, text) TO authenticated, service_role;
+
+DROP FUNCTION IF EXISTS public.assign_own_initial_church(uuid);
+CREATE OR REPLACE FUNCTION public.assign_own_initial_church(p_church_id uuid)
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+DECLARE
+  v_uid uuid := auth.uid();
+  v_email text;
+  v_meta jsonb;
+  v_church_name text;
+  v_existing_church uuid;
+  v_saved_id uuid;
+  v_saved_church uuid;
+BEGIN
+  IF v_uid IS NULL THEN
+    RAISE EXCEPTION 'Authentication required';
+  END IF;
+
+  IF NOT public.has_role(v_uid, 'church_admin') AND NOT public.has_role(v_uid, 'super_admin') THEN
+    RAISE EXCEPTION 'Church administrator rights required';
+  END IF;
+
+  IF p_church_id IS NULL THEN
+    RAISE EXCEPTION 'Select a church to assign';
+  END IF;
+
+  SELECT name INTO v_church_name FROM public.churches WHERE id = p_church_id;
+  IF v_church_name IS NULL THEN
+    RAISE EXCEPTION 'Selected church was not found';
+  END IF;
+
+  SELECT email, COALESCE(raw_user_meta_data, '{}'::jsonb)
+  INTO v_email, v_meta
+  FROM auth.users
+  WHERE id = v_uid;
+
+  INSERT INTO public.profiles (user_id, full_name, username, email, phone)
+  VALUES (
+    v_uid,
+    COALESCE(v_meta->>'full_name', ''),
+    COALESCE(NULLIF(btrim(COALESCE(v_meta->>'username', '')), ''), v_uid::text),
+    COALESCE(v_email, ''),
+    NULLIF(btrim(COALESCE(v_meta->>'phone', '')), '')
+  )
+  ON CONFLICT (user_id) DO NOTHING;
+
+  SELECT church_id INTO v_existing_church FROM public.profiles WHERE user_id = v_uid;
+  IF v_existing_church IS NOT NULL AND v_existing_church <> p_church_id THEN
+    RAISE EXCEPTION 'Your account is already assigned to a church. Ask a Super Admin to reassign it.';
+  END IF;
+
+  PERFORM set_config('app.claiming_external_church', '1', true);
+
+  UPDATE public.profiles
+  SET church_id = p_church_id
+  WHERE user_id = v_uid
+  RETURNING id, church_id INTO v_saved_id, v_saved_church;
+
+  IF v_saved_id IS NULL OR v_saved_church IS DISTINCT FROM p_church_id THEN
+    RAISE EXCEPTION 'Could not save initial church assignment';
+  END IF;
+
+  INSERT INTO public.audit_logs (user_id, action, target_type, target_id, details)
+  VALUES (v_uid, 'CHURCH_ADMIN_SELF_ASSIGNED_CHURCH', 'church', p_church_id::text, 'Self-assigned church: ' || v_church_name);
+
+  RETURN jsonb_build_object(
+    'id', v_saved_id,
+    'user_id', v_uid,
+    'church_id', v_saved_church,
+    'church_name', v_church_name
+  );
+END $$;
+REVOKE ALL ON FUNCTION public.assign_own_initial_church(uuid) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.assign_own_initial_church(uuid) TO authenticated, service_role;
+
+DROP FUNCTION IF EXISTS public.super_admin_assign_church_admin(uuid, public.app_role, uuid);
+CREATE OR REPLACE FUNCTION public.super_admin_assign_church_admin(
+  p_user_id uuid,
+  p_role public.app_role DEFAULT 'church_admin',
+  p_church_id uuid DEFAULT NULL
+)
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+DECLARE
+  v_actor uuid := auth.uid();
+  v_saved_id uuid;
+  v_saved_church uuid;
+BEGIN
+  IF v_actor IS NULL OR NOT public.has_role(v_actor, 'super_admin') THEN
+    RAISE EXCEPTION 'Super admin access required';
+  END IF;
+
+  IF p_user_id IS NULL THEN
+    RAISE EXCEPTION 'Administrator user ID is required';
+  END IF;
+
+  IF p_church_id IS NOT NULL THEN
+    IF NOT EXISTS (SELECT 1 FROM public.churches WHERE id = p_church_id) THEN
+      RAISE EXCEPTION 'Selected church was not found';
+    END IF;
+  END IF;
+
+  INSERT INTO public.user_roles (user_id, role)
+  VALUES (p_user_id, p_role)
+  ON CONFLICT (user_id, role) DO NOTHING;
+
+  IF p_church_id IS NOT NULL THEN
+    UPDATE public.profiles
+    SET church_id = p_church_id
+    WHERE user_id = p_user_id
+    RETURNING id, church_id INTO v_saved_id, v_saved_church;
+
+    IF v_saved_id IS NULL OR v_saved_church IS DISTINCT FROM p_church_id THEN
+      RAISE EXCEPTION 'Could not save church assignment for administrator';
+    END IF;
+  ELSE
+    SELECT id, church_id INTO v_saved_id, v_saved_church
+    FROM public.profiles
+    WHERE user_id = p_user_id;
+  END IF;
+
+  INSERT INTO public.audit_logs (user_id, action, target_type, target_id, details)
+  VALUES (
+    v_actor,
+    'ADMIN_ROLE_CHURCH_ASSIGNED',
+    'profile',
+    p_user_id::text,
+    'Assigned role ' || p_role::text || COALESCE(' and church ' || p_church_id::text, '')
+  );
+
+  RETURN jsonb_build_object(
+    'id', v_saved_id,
+    'user_id', p_user_id,
+    'role', p_role::text,
+    'church_id', v_saved_church
+  );
+END $$;
+REVOKE ALL ON FUNCTION public.super_admin_assign_church_admin(uuid, public.app_role, uuid) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.super_admin_assign_church_admin(uuid, public.app_role, uuid) TO authenticated, service_role;
 
 DROP FUNCTION IF EXISTS public.register_special_choir(text, uuid, text, text, text, text, integer, text, text);
 CREATE OR REPLACE FUNCTION public.register_special_choir(

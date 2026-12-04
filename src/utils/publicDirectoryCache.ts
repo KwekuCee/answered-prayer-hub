@@ -61,19 +61,131 @@ export function saveCachedPublicInviters(inviters: PublicInviterOption[]): void 
   safeWriteStorage(INVITERS_CACHE_KEY, cleaned);
 }
 
+export interface DirectoryRpcRange {
+  from: number;
+  to: number;
+}
+
 export type DirectoryRpcCaller = (
   fnName: "list_public_churches" | "list_public_inviters",
-) => Promise<{ data: unknown; error: unknown }>;
+  range?: DirectoryRpcRange,
+) => Promise<{ data: unknown; error: unknown; count?: number | null }>;
+
+export function createSupabaseDirectoryCaller(client: {
+  rpc: (
+    fn: string,
+    args?: Record<string, unknown>,
+    options?: { count?: "exact" | "planned" | "estimated" },
+  ) => { range?: (from: number, to: number) => Promise<{ data: unknown; error: unknown; count?: number | null }> } & PromiseLike<{ data: unknown; error: unknown; count?: number | null }>;
+  from?: (table: string) => any;
+}): DirectoryRpcCaller {
+  return async (fnName, range) => {
+    const query = client.rpc(fnName, undefined, { count: "exact" });
+    const res =
+      range && typeof query?.range === "function"
+        ? await query.range(range.from, range.to)
+        : await query;
+
+    if (res?.error && fnName === "list_public_churches" && typeof client.from === "function") {
+      const code = typeof (res.error as any)?.code === "string" ? (res.error as any).code : "";
+      const msg = typeof (res.error as any)?.message === "string" ? (res.error as any).message : "";
+      if (code === "PGRST202" || code === "42883" || /could not find|does not exist|404/i.test(msg)) {
+        let fallbackQuery = client
+          .from("churches")
+          .select("id, name, is_external", { count: "exact" })
+          .order("name");
+        if (range && typeof fallbackQuery?.range === "function") {
+          fallbackQuery = fallbackQuery.range(range.from, range.to);
+        }
+        const fallbackRes = await fallbackQuery;
+        const fbCode = typeof (fallbackRes?.error as any)?.code === "string" ? (fallbackRes.error as any).code : "";
+        const fbMsg = typeof (fallbackRes?.error as any)?.message === "string" ? (fallbackRes.error as any).message : "";
+        if (fallbackRes?.error && (fbCode === "42703" || /is_external/i.test(fbMsg))) {
+          let basicQuery = client
+            .from("churches")
+            .select("id, name", { count: "exact" })
+            .order("name");
+          if (range && typeof basicQuery?.range === "function") {
+            basicQuery = basicQuery.range(range.from, range.to);
+          }
+          return await basicQuery;
+        }
+        return fallbackRes;
+      }
+    }
+
+    return res;
+  };
+}
+
+async function fetchAllDirectoryPages(
+  fnName: "list_public_churches" | "list_public_inviters",
+  callRpc: DirectoryRpcCaller,
+): Promise<Array<Record<string, unknown>> | null> {
+  const pageSize = 1000;
+  const maxTotalRows = 100_000;
+  const collected: Array<Record<string, unknown>> = [];
+  const seenIds = new Set<string>();
+  let from = 0;
+
+  while (collected.length < maxTotalRows) {
+    const to = from + pageSize - 1;
+    const { data, error, count } = await callRpc(fnName, { from, to });
+    if (error) throw error;
+    if (!Array.isArray(data)) {
+      return collected.length > 0 ? collected : null;
+    }
+
+    const validRows = data.filter(
+      (item): item is Record<string, unknown> => Boolean(item && typeof item === "object"),
+    );
+    if (validRows.length === 0) {
+      break;
+    }
+
+    let addedThisPage = 0;
+    for (const row of validRows) {
+      const id = String(row.id ?? "").trim();
+      if (id) {
+        if (seenIds.has(id)) continue;
+        seenIds.add(id);
+      }
+      collected.push(row);
+      addedThisPage += 1;
+    }
+
+    if (addedThisPage === 0) {
+      break;
+    }
+
+    from += validRows.length;
+
+    if (typeof count === "number" && Number.isFinite(count)) {
+      if (collected.length >= count) {
+        break;
+      }
+      continue;
+    }
+
+    // Without exact count, stop unless the server returned a typical PostgREST max_rows boundary
+    if (validRows.length < 50) {
+      break;
+    }
+    if (callRpc.length < 2) {
+      break;
+    }
+  }
+
+  return collected;
+}
 
 export async function fetchPublicChurchesWithCache(
   callRpc: DirectoryRpcCaller,
 ): Promise<PublicChurchOption[]> {
   try {
-    const { data, error } = await callRpc("list_public_churches");
-    if (error) throw error;
+    const data = await fetchAllDirectoryPages("list_public_churches", callRpc);
     if (Array.isArray(data)) {
       const normalized: PublicChurchOption[] = data
-        .filter((c): c is Record<string, unknown> => Boolean(c && typeof c === "object"))
         .map((c) => ({
           id: String(c.id ?? ""),
           name: String(c.name ?? ""),
@@ -93,11 +205,9 @@ export async function fetchPublicInvitersWithCache(
   callRpc: DirectoryRpcCaller,
 ): Promise<PublicInviterOption[]> {
   try {
-    const { data, error } = await callRpc("list_public_inviters");
-    if (error) throw error;
+    const data = await fetchAllDirectoryPages("list_public_inviters", callRpc);
     if (Array.isArray(data)) {
       const normalized: PublicInviterOption[] = data
-        .filter((i): i is Record<string, unknown> => Boolean(i && typeof i === "object"))
         .map((i) => ({
           id: String(i.id ?? ""),
           full_name: String(i.full_name ?? ""),

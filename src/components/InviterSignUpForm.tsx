@@ -3,24 +3,27 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { supabase } from "@/integrations/supabase/client";
+import { rawSupabase, supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Eye, EyeOff } from "lucide-react";
+import {
+  createSupabaseDirectoryCaller,
+  fetchPublicChurchesWithCache,
+  getCachedPublicChurches,
+} from "@/utils/publicDirectoryCache";
 
 const InviterSignUpForm = () => {
   const queryClient = useQueryClient();
   const { data: churches = [] } = useQuery({
     queryKey: ["churches-list"],
-    queryFn: async () => {
-      try {
-        const { data, error } = await supabase.rpc("list_public_churches" as any);
-        if (error) throw error;
-        return (data as { id: string; name: string; is_external: boolean }[]) || [];
-      } catch {
-        return [];
-      }
+    initialData: () => {
+      const cached = getCachedPublicChurches();
+      return cached.length > 0 ? cached : undefined;
     },
+    initialDataUpdatedAt: 0,
+    queryFn: () =>
+      fetchPublicChurchesWithCache(createSupabaseDirectoryCaller(rawSupabase as any)),
   });
 
   const [form, setForm] = useState({

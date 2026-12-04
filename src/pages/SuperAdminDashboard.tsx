@@ -34,6 +34,8 @@ import {
 import { findDuplicateAttendees, hasDuplicateAttendeeContact } from "@/utils/attendeeDuplicates";
 import { normalizePrivacyMode, sanitizeChurchExportRow } from "@/utils/externalChurchAuth";
 import { formatInvitedByLabel } from "@/utils/registration";
+import { buildLiveInviterCounts, enrichInvitersWithLiveCounts } from "@/utils/churchAdminFilters";
+import { chunkArray, fetchAllPaginated } from "@/utils/supabasePagination";
 import WorshipLoader from "@/components/WorshipLoader";
 
 const SuperAdminShopSection = React.lazy(() => import("@/components/admin/SuperAdminShopSection"));
@@ -156,51 +158,71 @@ const SuperAdminDashboard = () => {
 
   const { data: attendees = [] } = useQuery({
     queryKey: ["all-attendees"],
-    queryFn: async () => {
-      const { data, error } = await supabase
-        .from("members")
-        .select("*, inviters(full_name), churches(id, name, is_external, privacy_mode)")
-        .order("created_at", { ascending: false });
-      if (error) throw error;
-      return data;
-    },
+    queryFn: () =>
+      fetchAllPaginated(
+        async (from, to) =>
+          await supabase
+            .from("members")
+            .select("*, inviters(full_name), churches(id, name, is_external, privacy_mode)", { count: "exact" })
+            .order("created_at", { ascending: false })
+            .range(from, to),
+        { pageSize: 1000 },
+      ),
   });
 
   const { data: inviters = [] } = useQuery({
     queryKey: ["all-inviters"],
-    queryFn: async () => {
-      const { data, error } = await supabase
-        .from("inviters")
-        .select("*, churches(name)")
-        .order("full_name");
-      if (error) throw error;
-      return data;
-    },
+    queryFn: () =>
+      fetchAllPaginated(
+        async (from, to) =>
+          await supabase
+            .from("inviters")
+            .select("*, churches(name)", { count: "exact" })
+            .order("full_name")
+            .range(from, to),
+        { pageSize: 1000 },
+      ),
   });
 
   const { data: churches = [], isLoading: churchesLoading, isError: churchesError } = useQuery({
     queryKey: ["all-churches"],
-    queryFn: async () => {
-      const { data, error } = await supabase
-        .from("churches")
-        .select("id, name, target, confirmed, is_external, pastor_name, pastor_email, pastor_phone, location, privacy_mode, delegation_notes, created_at")
-        .order("name");
-      if (error) throw error;
-      return data;
-    },
+    queryFn: () =>
+      fetchAllPaginated(
+        async (from, to) =>
+          await supabase
+            .from("churches")
+            .select("id, name, target, confirmed, is_external, pastor_name, pastor_email, pastor_phone, location, privacy_mode, delegation_notes, created_at", { count: "exact" })
+            .order("name")
+            .range(from, to),
+        { pageSize: 1000 },
+      ),
   });
 
   const { data: admins = [] } = useQuery({
     queryKey: ["all-admins"],
     queryFn: async () => {
-      const { data: profilesData, error } = await supabase.from("profiles").select("*, churches(name)");
-      if (error) throw error;
+      const profilesData = await fetchAllPaginated(
+        async (from, to) =>
+          await supabase
+            .from("profiles")
+            .select("*, churches(name)", { count: "exact" })
+            .order("created_at", { ascending: false })
+            .range(from, to),
+        { pageSize: 1000 },
+      );
 
-      const { data: rolesData } = await supabase.from("user_roles").select("user_id, role");
+      const rolesData = await fetchAllPaginated<{ user_id: string; role: string }>(
+        async (from, to) =>
+          await supabase
+            .from("user_roles")
+            .select("user_id, role", { count: "exact" })
+            .range(from, to),
+        { pageSize: 1000 },
+      );
 
-      return (profilesData || []).map((p) => ({
+      return profilesData.map((p: any) => ({
         ...p,
-        roles: (rolesData || []).filter((r) => r.user_id === p.user_id),
+        roles: rolesData.filter((r) => r.user_id === p.user_id),
       }));
     },
   });
@@ -215,12 +237,12 @@ const SuperAdminDashboard = () => {
         .limit(500);
       if (error) throw error;
       const userIds = [...new Set((data || []).map((l: any) => l.user_id).filter(Boolean))];
-      let profileMap: Record<string, { full_name: string; email: string }> = {};
-      if (userIds.length > 0) {
+      const profileMap: Record<string, { full_name: string; email: string }> = {};
+      for (const idChunk of chunkArray(userIds, 100)) {
         const { data: profiles } = await supabase
           .from("profiles")
           .select("user_id, full_name, email")
-          .in("user_id", userIds);
+          .in("user_id", idChunk);
         (profiles || []).forEach((p: any) => { profileMap[p.user_id] = p; });
       }
       return (data || []).map((log: any) => ({
@@ -239,26 +261,30 @@ const SuperAdminDashboard = () => {
 
   const { data: liveParticipants = [] } = useQuery({
     queryKey: ["live-participants"],
-    queryFn: async () => {
-      const { data, error } = await supabase
-        .from("live_participants")
-        .select("*")
-        .order("created_at", { ascending: false });
-      if (error) throw error;
-      return data;
-    },
+    queryFn: () =>
+      fetchAllPaginated(
+        async (from, to) =>
+          await supabase
+            .from("live_participants")
+            .select("*", { count: "exact" })
+            .order("created_at", { ascending: false })
+            .range(from, to),
+        { pageSize: 1000 },
+      ),
   });
 
   const { data: testimonials = [] } = useQuery({
     queryKey: ["all-testimonials"],
-    queryFn: async () => {
-      const { data, error } = await supabase
-        .from("testimonials")
-        .select("*")
-        .order("created_at", { ascending: false });
-      if (error) throw error;
-      return data;
-    },
+    queryFn: () =>
+      fetchAllPaginated(
+        async (from, to) =>
+          await supabase
+            .from("testimonials")
+            .select("*", { count: "exact" })
+            .order("created_at", { ascending: false })
+            .range(from, to),
+        { pageSize: 1000 },
+      ),
   });
 
   const { data: resources = [], error: resourcesError } = useQuery({
@@ -715,22 +741,26 @@ const SuperAdminDashboard = () => {
       .sort((a, b) => b.confirmed - a.confirmed);
   }, [churches, programAttendees]);
 
+  const liveInviterCounts = useMemo(
+    () => buildLiveInviterCounts(inviters, programAttendees),
+    [inviters, programAttendees],
+  );
+
   const inviterLeaderboard = useMemo(() => {
     return inviters
       .map((inv) => {
-        const invMembers = programAttendees.filter((m) => m.inviter_id === inv.id);
-        const confirmed = invMembers.filter((m) => m.confirmed).length;
+        const counts = liveInviterCounts.get(inv.id);
         return {
           id: inv.id,
           name: inv.full_name,
           churchName: (inv.churches as any)?.name || "—",
-          invites: invMembers.length,
-          confirmed,
+          invites: counts?.total ?? 0,
+          confirmed: counts?.confirmed ?? 0,
         };
       })
       .sort((a, b) => b.confirmed - a.confirmed)
       .slice(0, 10);
-  }, [inviters, programAttendees]);
+  }, [inviters, liveInviterCounts]);
 
   const chartData = useMemo(() => {
     return churchLeaderboard.slice(0, 8).map((c) => ({
@@ -759,19 +789,22 @@ const SuperAdminDashboard = () => {
     if (!selectedAttendees.size) return;
     const ids = Array.from(selectedAttendees);
 
-    const { error } = await supabase
-      .from("members")
-      .update({ confirmed: true })
-      .in("id", ids);
+    for (const idChunk of chunkArray(ids, 100)) {
+      const { error } = await supabase
+        .from("members")
+        .update({ confirmed: true })
+        .in("id", idChunk);
 
-    if (error) {
-      toast.error("Bulk confirm failed.");
-      return;
+      if (error) {
+        toast.error("Bulk confirm failed.");
+        return;
+      }
     }
 
     toast.success(`${ids.length} attendees confirmed!`);
     setSelectedAttendees(new Set());
     queryClient.invalidateQueries({ queryKey: ["all-attendees"] });
+    queryClient.invalidateQueries({ queryKey: ["all-inviters"] });
   };
 
   const handleBulkDelete = async () => {
@@ -779,16 +812,18 @@ const SuperAdminDashboard = () => {
     if (!window.confirm(`Delete ${selectedAttendees.size} selected attendees? This cannot be undone.`)) return;
 
     const ids = Array.from(selectedAttendees);
-    const { error } = await supabase.from("members").delete().in("id", ids);
-
-    if (error) {
-      toast.error("Bulk delete failed.");
-      return;
+    for (const idChunk of chunkArray(ids, 100)) {
+      const { error } = await supabase.from("members").delete().in("id", idChunk);
+      if (error) {
+        toast.error("Bulk delete failed.");
+        return;
+      }
     }
 
     toast.success(`${ids.length} attendees deleted!`);
     setSelectedAttendees(new Set());
     queryClient.invalidateQueries({ queryKey: ["all-attendees"] });
+    queryClient.invalidateQueries({ queryKey: ["all-inviters"] });
   };
 
   const handleConfirmSingle = async (id: string, currentStatus: boolean) => {
@@ -929,14 +964,16 @@ const SuperAdminDashboard = () => {
     if (duplicateIds.length === 0) return;
     setDeletingDuplicates(true);
     try {
-      const { error } = await supabase
-        .from("members")
-        .delete()
-        .in("id", duplicateIds);
+      for (const idChunk of chunkArray(duplicateIds, 100)) {
+        const { error } = await supabase
+          .from("members")
+          .delete()
+          .in("id", idChunk);
 
-      if (error) {
-        toast.error(error.message || "Failed to delete duplicate attendees.");
-        return;
+        if (error) {
+          toast.error(error.message || "Failed to delete duplicate attendees.");
+          return;
+        }
       }
 
       toast.success(`Removed ${duplicateIds.length} duplicate attendee${duplicateIds.length === 1 ? "" : "s"} from the database.`);
@@ -1658,7 +1695,7 @@ const SuperAdminDashboard = () => {
                   <Button onClick={() => setIsAddingInviter(true)} className="bg-gradient-gold text-navy font-bold rounded-2xl gap-2 shadow-gold hover:shadow-gold/80 h-11 px-5">
                     <PlusCircle className="h-4 w-4" /> Add Inviter
                   </Button>
-                  <Button variant="outline" onClick={() => exportCSV(filteredInviters as any, "inviters")} className="border-border/60 rounded-2xl gap-2 h-11">
+                  <Button variant="outline" onClick={() => exportCSV(enrichInvitersWithLiveCounts(filteredInviters as any, liveInviterCounts) as any, "inviters")} className="border-border/60 rounded-2xl gap-2 h-11">
                     <Download className="h-4 w-4" /> Export CSV
                   </Button>
                 </div>
@@ -1678,7 +1715,9 @@ const SuperAdminDashboard = () => {
                       </TableRow>
                     </TableHeader>
                     <TableBody>
-                      {paginatedInviters.map((inv) => (
+                      {paginatedInviters.map((inv) => {
+                        const liveCounts = liveInviterCounts.get(inv.id);
+                        return (
                         <TableRow key={inv.id} className="hover:bg-zinc-900/50 border-b border-border/40">
                           <TableCell className="font-semibold text-foreground text-sm">{inv.full_name}</TableCell>
                           <TableCell className="text-sm text-muted-foreground">{(inv.churches as any)?.name || "—"}</TableCell>
@@ -1686,7 +1725,7 @@ const SuperAdminDashboard = () => {
                           <TableCell className="text-sm text-muted-foreground">{inv.email || "—"}</TableCell>
                           <TableCell className="text-center">
                             <Badge variant="outline" className="border-gold/40 text-gold bg-gold/5 font-mono">
-                              {inv.invite_count || 0}
+                              {liveCounts?.total ?? inv.invite_count ?? 0}
                             </Badge>
                           </TableCell>
                           <TableCell className="text-center">
@@ -1700,7 +1739,8 @@ const SuperAdminDashboard = () => {
                             </div>
                           </TableCell>
                         </TableRow>
-                      ))}
+                        );
+                      })}
 
                       {filteredInviters.length === 0 && (
                         <TableRow>
@@ -2511,7 +2551,7 @@ const SuperAdminDashboard = () => {
                 { label: "Export Full Attendees CSV", desc: "Download full unmasked attendee contact list with church center & privacy status", onClick: () => exportAttendeeCSV(programAttendees, "all-attendees-follow-up") },
                 { label: "Export External Churches CSV", desc: "Download external church attendees ready for call-center follow-up", onClick: () => exportAttendeeCSV(filterExternalChurchAttendees(programAttendees), "external-churches-follow-up") },
                 { label: "Export Church Statistics", desc: "Download church centers breakdown, targets, and confirmation rates", onClick: () => exportCSV(churchLeaderboard as any, "church-stats") },
-                { label: "Export Inviters Roster", desc: "Download full list of registered inviters and invitation counts", onClick: () => exportCSV(inviters as any, "inviters-list") },
+                { label: "Export Inviters Roster", desc: "Download full list of registered inviters and invitation counts", onClick: () => exportCSV(enrichInvitersWithLiveCounts(inviters as any, liveInviterCounts) as any, "inviters-list") },
               ].map((item) => (
                 <Card
                   key={item.label}
