@@ -428,7 +428,7 @@ const Shop = () => {
     <div className="min-h-screen bg-background relative selection:bg-gold/30 selection:text-gold-light flex flex-col">
       <Navbar />
 
-      <main className="flex-1 pt-28 md:pt-32 pb-20 px-4 md:px-8 max-w-7xl w-full mx-auto">
+      <main className="flex-1 pt-8 md:pt-12 pb-20 px-4 md:px-8 max-w-7xl w-full mx-auto">
         {/* Editorial Storefront Header */}
         <motion.section
           initial={{ opacity: 0, y: 18 }}
@@ -785,7 +785,7 @@ const Shop = () => {
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
               onClick={() => setIsBagOpen(false)}
-              className="fixed inset-0 bg-black/70 backdrop-blur-sm"
+              className="fixed inset-0 bg-transparent"
             />
             <motion.aside
               initial={{ x: "100%" }}

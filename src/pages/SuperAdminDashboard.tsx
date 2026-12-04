@@ -55,7 +55,7 @@ const SuperAdminDashboard = () => {
 
   const [activeTab, setActiveTab] = useState("overview");
   const [dashboardProgramId, setDashboardProgramId] = useState<string>("all");
-  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [sidebarOpen, setSidebarOpen] = useState(() => window.innerWidth >= 1024);
   const [authLoading, setAuthLoading] = useState(true);
 
   const [churchSearch, setChurchSearch] = useState("");
@@ -1327,7 +1327,7 @@ const SuperAdminDashboard = () => {
   return (
     <div className="min-h-screen bg-background flex selection:bg-gold/30 selection:text-gold text-foreground">
       {/* Sidebar Navigation */}
-      <aside className={`${sidebarOpen ? "w-64" : "w-0 overflow-hidden"} bg-zinc-950 border-r border-border/50 transition-all duration-300 flex flex-col fixed inset-y-0 left-0 z-40`}>
+      <aside className={`${sidebarOpen ? "w-64" : "w-0 overflow-hidden"} bg-zinc-950 border-r border-border/50 transition-all duration-300 flex flex-col relative lg:fixed lg:inset-y-0 left-0 z-40 shrink-0`}>
         <div className="p-6 border-b border-border/50 space-y-3">
           <img src={logo} alt="Korle Bu Stands in Worship" loading="lazy" decoding="async" className="w-36 drop-shadow" />
           <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-gradient-gold text-navy font-bold text-xs shadow-gold">
@@ -1370,9 +1370,9 @@ const SuperAdminDashboard = () => {
       </aside>
 
       {/* Main Container */}
-      <main className={`${sidebarOpen ? "lg:ml-64" : "lg:ml-0"} flex-1 min-h-screen transition-all duration-300 flex flex-col`}>
+      <main className={`${sidebarOpen ? "lg:ml-64" : "lg:ml-0"} flex-1 min-w-0 min-h-screen transition-all duration-300 flex flex-col`}>
         {/* Header Bar */}
-        <header className="h-16 border-b border-border/50 flex items-center justify-between px-6 bg-card/80 backdrop-blur-xl sticky top-0 z-30">
+        <header className="min-h-16 border-b border-border flex flex-wrap items-center justify-between gap-3 px-3 py-3 sm:px-6 bg-card sticky top-0 z-30">
           <div className="flex items-center gap-4">
             <button onClick={() => setSidebarOpen(!sidebarOpen)} className="p-2 rounded-xl border border-border/50 text-foreground hover:bg-zinc-900">
               {sidebarOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
@@ -1389,7 +1389,7 @@ const SuperAdminDashboard = () => {
           <div className="flex items-center gap-4">
             {programs.length > 0 && (
               <Select value={dashboardProgramId} onValueChange={setDashboardProgramId}>
-                <SelectTrigger className="w-[200px] bg-zinc-900 border-gold/30 rounded-xl text-xs text-foreground">
+                <SelectTrigger className="w-[160px] sm:w-[200px] bg-card border-gold/30 rounded-xl text-xs text-foreground">
                   <SelectValue placeholder="Select Program Database" />
                 </SelectTrigger>
                 <SelectContent className="bg-zinc-950 border-gold/30 text-foreground">
@@ -1877,7 +1877,7 @@ const SuperAdminDashboard = () => {
                         const churchPrivacy = isExternal ? normalizePrivacyMode(churchInfo?.privacy_mode) : "open";
                         const isMaskedPreview = showMaskedPreview && churchPrivacy === "masked";
                         const displayName = isMaskedPreview ? `Member #···${m.id.substring(0, 4)}` : m.full_name;
-                        const displayPhone = isMaskedPreview ? "✦ Confidential (Preview Masked)" : (m.phone || "—");
+                        const displayPhone = isMaskedPreview ? "Confidential (Preview Masked)" : (m.phone || "—");
 
                         return (
                           <TableRow key={m.id} className="hover:bg-zinc-900/50 border-b border-border/40">

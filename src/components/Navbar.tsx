@@ -35,9 +35,9 @@ export const Navbar = () => {
     ];
 
     return (
-        <nav aria-label="Main navigation" className="fixed top-4 left-1/2 -translate-x-1/2 w-[calc(100%-2rem)] max-w-[66rem] z-50 transition-all duration-300">
+        <nav aria-label="Main navigation" className="relative lg:sticky top-0 w-full z-40 bg-background border-b border-border">
             {/* Complete Floating Rounded Rectangle Navbar Container */}
-            <div className="relative bg-background/90 backdrop-blur-xl border border-gold/30 rounded-full px-4 lg:px-6 py-2.5 shadow-gold flex items-center justify-between gap-4">
+            <div className="relative max-w-7xl mx-auto px-4 lg:px-6 py-2 flex items-center justify-between gap-3">
                 
                 {/* Left Side: White Logo (increased size for prominence & WebP loaded) */}
                 <Link to="/" className="flex items-center gap-2 shrink-0 z-10">
@@ -46,12 +46,12 @@ export const Navbar = () => {
                         alt="Korle Bu Stands in Worship" 
                         loading="eager"
                         decoding="async"
-                        className="h-14 md:h-16 w-auto object-contain drop-shadow transition-transform hover:scale-105" 
+                        className="h-10 lg:h-12 max-w-28 w-auto object-contain" 
                     />
                 </Link>
 
                 {/* Links centered inside navbar */}
-                <div className="hidden lg:flex items-center justify-center gap-3.5 xl:gap-5 flex-1 min-w-0">
+                <div className="hidden lg:flex items-center justify-center gap-3 xl:gap-5 flex-1 min-w-0">
                     {links.map((link) => {
                         const content = (
                             <>
@@ -141,7 +141,7 @@ export const Navbar = () => {
 
             {/* Mobile Navigation Dropdown */}
             {isOpen && (
-                <div id="mobile-navigation" className="lg:hidden mt-2 bg-background/95 backdrop-blur-2xl border border-gold/30 rounded-3xl p-5 shadow-gold space-y-2 animate-fade-down">
+                <div id="mobile-navigation" className="lg:hidden bg-background border-t border-border p-4 space-y-2">
                     <div className="grid grid-cols-2 gap-2">
                         {links.map((link) =>
                             !link.href.startsWith("/#") ? (

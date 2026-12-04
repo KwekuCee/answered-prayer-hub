@@ -3,8 +3,7 @@ import { EVENT_TARGET_ISO, getCountdownParts, splitDigits } from "@/utils/countd
 
 const DIGIT_BOX_CLASS =
   "w-10 h-12 sm:w-11 sm:h-12 md:w-11 md:h-12 flex items-center justify-center rounded-xl " +
-  "bg-black/65 border border-gold/40 backdrop-blur-md " +
-  "shadow-[0_10px_28px_rgba(0,0,0,0.65),inset_0_1px_0_rgba(255,220,140,0.22)] " +
+  "bg-card border border-border " +
   "font-display tabular-nums text-xl sm:text-2xl font-bold text-foreground select-none";
 
 interface CountdownGroupProps {

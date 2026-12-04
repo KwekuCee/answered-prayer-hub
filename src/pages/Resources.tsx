@@ -276,10 +276,8 @@ const Resources = () => {
         <div className="min-h-screen bg-background relative selection:bg-gold/30 selection:text-gold flex flex-col">
             <Navbar />
 
-            <main className="flex-1 flex flex-col items-center pt-32 pb-16 px-4 relative overflow-hidden">
+            <main className="flex-1 flex flex-col items-center pt-8 md:pt-12 pb-16 px-4 relative overflow-hidden">
                 {/* Decorative Backgrounds */}
-                <div className="fixed top-0 left-1/4 w-[50%] h-[50%] bg-gold/5 rounded-full blur-[140px] pointer-events-none -z-10"></div>
-                <div className="fixed bottom-0 right-1/4 w-[40%] h-[40%] bg-indigo-500/5 rounded-full blur-[140px] pointer-events-none -z-10"></div>
 
                 <div className="max-w-5xl w-full mx-auto space-y-12 relative z-10">
                     <div className="text-center animate-fade-down space-y-4">
@@ -296,7 +294,7 @@ const Resources = () => {
                         <div className="flex items-center justify-center gap-2 pt-2">
                             <Badge variant="outline" className="border-gold/40 text-gold bg-gold/5 gap-1.5 py-1 px-3">
                                 <CheckCircle2 className="w-3.5 h-3.5" />
-                                {isOnline ? "Cached for Offline Use via Service Worker" : "Offline Mode — Cached Library Available"}
+                                {isOnline ? "Library available" : "Offline Mode — Cached Library Available"}
                             </Badge>
                         </div>
                     </div>

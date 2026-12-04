@@ -80,7 +80,6 @@ export const TestimonyGrid = () => {
     return (
         <section id="testimonies" className="py-24 px-4 relative overflow-hidden bg-background border-t border-border/30">
             {/* Background Glows */}
-            <div className="absolute top-1/3 left-1/2 -translate-x-1/2 w-[600px] h-[300px] bg-gold/5 rounded-full blur-[140px] pointer-events-none"></div>
 
             <div className="max-w-7xl mx-auto space-y-12 relative z-10">
                 {/* Header */}

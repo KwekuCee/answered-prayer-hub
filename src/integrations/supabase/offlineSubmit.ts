@@ -169,7 +169,7 @@ export async function submitWithBackgroundSync<T = unknown>(
   }
 
   try {
-    let result: { data?: T; error: unknown };
+    let result: { data?: unknown; error: unknown };
     if (options.executeOnline) {
       result = await withNetworkTimeout(
         options.executeOnline(),
@@ -221,7 +221,7 @@ export async function submitWithBackgroundSync<T = unknown>(
       throw result.error;
     }
 
-    return { status: "synced", data: result.data };
+    return { status: "synced", data: result.data as T };
   } catch (err) {
     if (isNetworkFailureError(err)) {
       const queued = await queueForServiceWorkerSync(options);

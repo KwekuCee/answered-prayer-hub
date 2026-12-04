@@ -2,7 +2,6 @@ import React, { useState, useEffect, useRef, useCallback } from "react";
 import { Play, Pause, Music, Disc, Volume2, VolumeX } from "lucide-react";
 import { useScroll, useTransform } from "framer-motion";
 import choristerCutout from "@/assets/images/chorister-cutout.webp";
-import choristerImg from "@/assets/images/loveworld_chorister.webp";
 
 export const WORSHIP_SONGS = [
   {
@@ -388,20 +387,8 @@ export const WorshipStickySection = () => {
       style={{ height: `${(WORSHIP_SONGS.length + 1) * 100}vh` }}
       className="relative"
     >
-      <div className="sticky top-0 h-screen w-full overflow-hidden">
-        {/* Full-section photo background (WebP) */}
-        <img
-          src={choristerImg}
-          alt=""
-          aria-hidden
-          loading="lazy"
-          decoding="async"
-          className="absolute inset-0 w-full h-full object-cover scale-110 blur-sm"
-        />
-        <div className="absolute inset-0 bg-background/80" />
-        <div className="absolute inset-0 bg-gradient-to-r from-background via-background/40 to-background/90" />
-
-        <div className="relative max-w-7xl mx-auto h-full max-h-screen min-h-0 overflow-hidden grid grid-cols-1 lg:grid-cols-12 items-center gap-6 px-4 sm:px-6 pt-24 pb-6">
+      <div className="sticky top-0 h-[calc(100svh-4rem)] lg:h-screen w-full overflow-hidden bg-background">
+        <div className="relative max-w-7xl mx-auto h-full max-h-screen min-h-0 overflow-hidden grid grid-cols-1 lg:grid-cols-12 items-center gap-6 px-4 sm:px-6 pt-6 lg:pt-24 pb-6">
           {/* Singer cut-out strictly fitted within sticky viewport */}
           <div
             data-testid="worship-cutout-wrapper"
@@ -454,7 +441,7 @@ export const WorshipStickySection = () => {
 
             {/* Scroll wheel */}
             <div
-              className="relative h-[340px] sm:h-[360px] overflow-hidden"
+              className="relative h-[min(340px,42svh)] sm:h-[360px] overflow-hidden"
               style={{
                 perspective: 1000,
                 WebkitMaskImage:
@@ -470,8 +457,8 @@ export const WorshipStickySection = () => {
                 return (
                   <div
                     key={song.id}
-                    className={`absolute left-0 right-0 top-1/2 rounded-2xl border p-4 sm:p-5 flex items-center gap-4 backdrop-blur-xl transition-colors ${
-                      isActive ? "border-gold bg-card/90 shadow-gold" : "border-border bg-card/50"
+                    className={`absolute left-0 right-0 top-1/2 rounded-2xl border p-4 sm:p-5 flex items-center gap-4 transition-colors ${
+                      isActive ? "border-gold bg-card shadow-gold" : "border-border bg-card"
                     }`}
                     style={{
                       transform: `translateY(calc(-50% + ${d * 105}px)) rotateX(${-d * 22}deg) scale(${

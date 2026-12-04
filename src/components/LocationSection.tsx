@@ -76,7 +76,7 @@ export const LocationSection = () => {
                             )}
                         </div>
 
-                        <div className="bg-gradient-to-br from-indigo-500/10 to-purple-500/10 border border-indigo-500/20 rounded-2xl p-8">
+                        <div className="bg-card border border-border rounded-2xl p-8">
                             <h3 className="text-xl font-display font-bold text-foreground mb-2">Need a ride?</h3>
                             <p className="text-sm text-muted-foreground font-body mb-4">
                                 We provide free bus services from various locations to the prayer grounds.
@@ -119,7 +119,6 @@ export const LocationSection = () => {
                             ></iframe>
                         )}
 
-                        <div className="absolute inset-0 pointer-events-none border-[12px] border-background/20 z-20 mix-blend-overlay"></div>
                     </div>
                 </div>
             </div>

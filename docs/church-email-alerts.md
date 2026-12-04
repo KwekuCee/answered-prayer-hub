@@ -62,3 +62,10 @@ The declarative activation settings are in `supabase/church-email-alerts.config.
 6. Verify an anonymous request to the worker returns 401 and anonymous table/RPC access is denied.
 
 Local rule tests: `bunx vitest run src/test/church-alerts.test.ts`.
+## Vercel-only delivery (requested 4 December 2026)
+
+The public website is `https://www.korlebustandsinworship.online`. A website address alone is not an email-sending endpoint. This project contains a client-side Vite app, not a Vercel server function, and its Cloud database currently has no church alert outbox or attendee email trigger. No database changes were applied during the mobile layout update.
+
+To activate delivery exclusively on Vercel, the Vercel deployment must provide an authenticated server-side sender/worker using its existing `RESEND_API_KEY` and verified `RESEND_FROM_EMAIL`. That worker must read and claim the existing protected church alert outbox in the database used by the deployed registration forms, recheck the verified administrator account and church assignment, send with the event idempotency key, and acknowledge successful delivery. Never pass arbitrary recipient addresses from a browser or put the Resend key in a `VITE_` variable.
+
+The supplied church alert SQL prepares registration events, but requires installation against that external deployment's database and a secure wake-up/retry mechanism. The domain does not establish either configuration. The existing SQL also includes super-admin recipients and grouped batch alerts; review those against the desired church-only, per-attendee policy before activating. Delivery is not verified or enabled.

@@ -29,6 +29,7 @@ import { assignOwnChurch } from "@/lib/admin-church";
 import { buildLiveInviterCounts, enrichInvitersWithLiveCounts } from "@/utils/churchAdminFilters";
 import { createSupabaseDirectoryCaller, fetchPublicChurchesWithCache } from "@/utils/publicDirectoryCache";
 import { chunkArray, fetchAllPaginated } from "@/utils/supabasePagination";
+import type { Tables } from "@/integrations/supabase/types";
 import WorshipLoader from "@/components/WorshipLoader";
 
 type AttendeeFilter = "all" | "confirmed" | "unconfirmed";
@@ -39,7 +40,7 @@ const ChurchAdminDashboard = () => {
 
   const [activeTab, setActiveTab] = useState("overview");
   const [dashboardProgramId, setDashboardProgramId] = useState<string>("all");
-  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [sidebarOpen, setSidebarOpen] = useState(() => window.innerWidth >= 1024);
   const [searchTerm, setSearchTerm] = useState("");
   const [inviterSearchTerm, setInviterSearchTerm] = useState("");
   const [statusFilter, setStatusFilter] = useState<AttendeeFilter>("all");
@@ -153,7 +154,7 @@ const ChurchAdminDashboard = () => {
     queryKey: ["all-programs"],
     queryFn: async () => {
       try {
-        return await fetchAllPaginated(
+        return await fetchAllPaginated<Tables<"programs">>(
           async (from, to) =>
             await supabase
               .from("programs")
@@ -173,7 +174,7 @@ const ChurchAdminDashboard = () => {
     queryFn: async () => {
       if (!churchId) return [];
       try {
-        return await fetchAllPaginated(
+        return await fetchAllPaginated<Tables<"members"> & { inviters: { full_name: string } | null }>(
           async (from, to) =>
             await supabase
               .from("members")
@@ -196,7 +197,7 @@ const ChurchAdminDashboard = () => {
     queryFn: async () => {
       if (!churchId) return [];
       try {
-        return await fetchAllPaginated(
+        return await fetchAllPaginated<Tables<"inviters">>(
           async (from, to) =>
             await supabase
               .from("inviters")
@@ -735,7 +736,7 @@ const ChurchAdminDashboard = () => {
       </Dialog>
 
       {/* Sidebar Navigation */}
-      <aside className={`${sidebarOpen ? "w-64" : "w-0 overflow-hidden"} bg-zinc-950 border-r border-border/50 transition-all duration-300 flex flex-col fixed inset-y-0 left-0 z-40`}>
+      <aside className={`${sidebarOpen ? "w-64" : "w-0 overflow-hidden"} bg-zinc-950 border-r border-border/50 transition-all duration-300 flex flex-col relative lg:fixed lg:inset-y-0 left-0 z-40 shrink-0`}>
         <div className="p-6 border-b border-border/50 space-y-3">
           <img src={logo} alt="Korle Bu Stands in Worship" loading="lazy" decoding="async" className="w-36 drop-shadow" />
           <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-gold/10 border border-gold/30 text-gold text-xs font-semibold">
@@ -779,9 +780,9 @@ const ChurchAdminDashboard = () => {
       </aside>
 
       {/* Main Container */}
-      <main className={`${sidebarOpen ? "lg:ml-64" : "lg:ml-0"} flex-1 min-h-screen transition-all duration-300 flex flex-col`}>
+      <main className={`${sidebarOpen ? "lg:ml-64" : "lg:ml-0"} flex-1 min-w-0 min-h-screen transition-all duration-300 flex flex-col`}>
         {/* Header Bar */}
-        <header className="h-16 border-b border-border/50 flex items-center justify-between px-6 bg-card/80 backdrop-blur-xl sticky top-0 z-30">
+        <header className="min-h-16 border-b border-border flex flex-wrap items-center justify-between gap-3 px-3 py-3 sm:px-6 bg-card sticky top-0 z-30">
           <div className="flex items-center gap-4">
             <button onClick={() => setSidebarOpen(!sidebarOpen)} className="p-2 rounded-xl border border-border/50 text-foreground hover:bg-zinc-900">
               {sidebarOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
@@ -831,7 +832,7 @@ const ChurchAdminDashboard = () => {
           <div className="flex items-center gap-4">
             {programs.length > 0 && (
               <Select value={dashboardProgramId} onValueChange={setDashboardProgramId}>
-                <SelectTrigger className="w-[200px] bg-zinc-900 border-gold/30 rounded-xl text-xs text-foreground">
+                <SelectTrigger className="w-[160px] sm:w-[200px] bg-card border-gold/30 rounded-xl text-xs text-foreground">
                   <SelectValue placeholder="Select Program" />
                 </SelectTrigger>
                 <SelectContent className="bg-zinc-950 border-gold/30 text-foreground">

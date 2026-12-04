@@ -90,11 +90,6 @@ export const PrayerPointsSection = () => {
 
     return (
         <section id="prayer" className="py-24 px-4 bg-background relative isolate border-t border-border/30">
-            {/* Background Decor */}
-            <div className="absolute inset-x-0 top-[-10rem] -z-10 transform-gpu overflow-hidden blur-3xl sm:top-[-20rem] pointer-events-none">
-                <div className="relative left-1/2 -z-10 aspect-[1155/678] w-[36.125rem] max-w-none -translate-x-1/2 rotate-[30deg] bg-gradient-to-tr from-gold to-indigo-500 opacity-15 sm:left-[calc(50%-40rem)] sm:w-[72.1875rem]"></div>
-            </div>
-
             <div className="max-w-3xl mx-auto space-y-10">
                 <div className="text-center animate-fade-up space-y-4">
                     <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-gold/10 border border-gold/30 text-gold text-xs font-semibold uppercase tracking-wider">

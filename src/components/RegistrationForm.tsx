@@ -814,7 +814,7 @@ const RegistrationForm = () => {
               <SelectContent className="max-h-[300px] bg-card border-border shadow-2xl z-[60]">
                 {churchOptions.map((church) => (
                   <SelectItem key={church.id} value={church.id}>
-                    {church.name} {church.is_external ? "✦ (External Church)" : ""}
+                    {church.name} {church.is_external ? "(External Church)" : ""}
                   </SelectItem>
                 ))}
               </SelectContent>

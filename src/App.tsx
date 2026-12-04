@@ -8,7 +8,7 @@ import { BrowserRouter, Routes, Route } from "react-router-dom";
 
 import BackToTop from "./components/BackToTop";
 import OfflineIndicator from "./components/OfflineIndicator";
-import DeploymentUpdatePrompt from "./components/DeploymentUpdatePrompt";
+import MobileAppNav from "./components/MobileAppNav";
 import LiveQueryRefresh from "./components/LiveQueryRefresh";
 import RouteErrorBoundary from "./components/RouteErrorBoundary";
 import WorshipLoader from "./components/WorshipLoader";
@@ -46,9 +46,9 @@ const App = () => (
       <Sonner />
       <BackToTop />
       <OfflineIndicator />
-      <DeploymentUpdatePrompt />
       <LiveQueryRefresh />
       <BrowserRouter>
+        <MobileAppNav />
         <RouteErrorBoundary>
           <Suspense
             fallback={

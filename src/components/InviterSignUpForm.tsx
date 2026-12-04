@@ -97,7 +97,7 @@ const InviterSignUpForm = () => {
             <SelectContent className="max-h-[300px]">
               {churches.map(c => (
                 <SelectItem key={c.id} value={c.id}>
-                  {c.name} {c.is_external ? "✦ (External Church)" : ""}
+                  {c.name} {c.is_external ? "(External Church)" : ""}
                 </SelectItem>
               ))}
             </SelectContent>

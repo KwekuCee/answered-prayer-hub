@@ -207,7 +207,7 @@ export async function verifySvixSignature(params: {
   const signedContent = `${svixId}.${svixTimestamp}.${rawBody}`;
   const cryptoKey = await crypto.subtle.importKey(
     "raw",
-    keyBytes,
+    new Uint8Array(keyBytes).buffer,
     { name: "HMAC", hash: "SHA-256" },
     false,
     ["sign"],

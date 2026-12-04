@@ -318,9 +318,9 @@ export async function upsertShopProduct(
     created_at: product.created_at || new Date().toISOString(),
   };
 
-  const writeProduct = async (payloadToWrite: Record<string, any>) => {
+  const writeProduct = async (payloadToWrite: Record<string, any>): Promise<{ data: unknown; error: any }> => {
     if (isUuid(product.id)) {
-      return withTimeout(
+      return withTimeout<{ data: unknown; error: any }>(
         supabase
           .from("shop_products")
           .update(payloadToWrite)
@@ -329,7 +329,7 @@ export async function upsertShopProduct(
           .single()
       );
     }
-    return withTimeout(
+    return withTimeout<{ data: unknown; error: any }>(
       supabase
         .from("shop_products")
         .insert(payloadToWrite)

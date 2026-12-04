@@ -1,5 +1,5 @@
 import { serve } from "https://deno.land/std@0.190.0/http/server.ts";
-import { createClient } from "https://esm.sh/@supabase/supabase-js@2.98.0";
+import { createClient, type SupabaseClient } from "npm:@supabase/supabase-js@2";
 import { renderChurchAlert } from "../_shared/church-alerts.ts";
 import {
   DEFAULT_FORWARD_TO_EMAIL,
@@ -15,7 +15,7 @@ const corsHeaders = {
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const escapeHtml = (v: unknown) =>
-  String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]!));
+  String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c] ?? c)));
 
 function jsonResponse(body: Record<string, unknown>, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -25,7 +25,7 @@ function jsonResponse(body: Record<string, unknown>, status = 200) {
 }
 
 async function drainPendingChurchAlertsFallback(
-  adminClient: ReturnType<typeof createClient>,
+  adminClient: SupabaseClient,
   resendKey: string,
   sender: string,
 ): Promise<{ sent: number; skipped: number; deferred: number }> {
@@ -125,7 +125,7 @@ async function drainPendingChurchAlertsFallback(
 async function wakeChurchEmailAlertsDrain(
   supabaseUrl: string,
   serviceKey: string,
-  adminClient: ReturnType<typeof createClient>,
+  adminClient: SupabaseClient,
   resendKey: string,
   sender: string,
 ): Promise<{ triggered: boolean; status?: number; fallback?: { sent: number; skipped: number; deferred: number } }> {

@@ -5,34 +5,24 @@ import HeroCountdown from "./HeroCountdown";
 /** Cinematic full-screen hero: venue background with countdown and call-to-action buttons. */
 const HeroSection = () => {
   return (
-    <section className="relative min-h-[100svh] flex items-end justify-center overflow-hidden bg-background">
+    <section className="relative min-h-[calc(90svh-4rem)] flex items-end justify-center overflow-hidden bg-background">
       {/* Background with slow cinematic zoom */}
-      <div className="absolute inset-0 hero-bg md:animate-[heroZoom_20s_ease-out_forwards]" />
+      <div className="absolute inset-x-0 top-0 bottom-48 hero-bg " />
 
-      {/* Cinematic grading: top fade for navbar, vignette, bottom blend into page */}
-      <div className="absolute inset-0 bg-gradient-to-b from-background/80 via-background/10 to-background pointer-events-none" />
-      <div className="absolute inset-x-0 bottom-0 h-[42%] bg-gradient-to-t from-background via-background/80 to-transparent pointer-events-none" />
-      <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,transparent_35%,hsl(var(--background)/0.85)_100%)] pointer-events-none" />
-      <div className="absolute left-1/2 top-[85%] -translate-x-1/2 -translate-y-1/2 w-[24rem] md:w-[38rem] h-[12rem] md:h-[14rem] bg-gold/15 rounded-full blur-[110px] pointer-events-none" />
-
-      {/* Letterbox lines */}
-      <div className="absolute top-24 inset-x-0 h-px bg-gradient-to-r from-transparent via-gold/30 to-transparent pointer-events-none" />
-      <div className="absolute bottom-14 md:bottom-12 inset-x-0 h-px bg-gradient-to-r from-transparent via-gold/30 to-transparent pointer-events-none" />
-
-      <div className="relative z-10 w-full px-4 sm:px-6 pt-32 pb-20 md:pb-16 flex flex-col items-center justify-center gap-3.5 sm:gap-4">
+      <div className="relative z-10 w-full px-4 sm:px-6 pt-6 pb-14 flex flex-col items-center justify-center gap-3.5 sm:gap-4">
         <HeroCountdown />
 
-        <div className="flex flex-row items-center justify-center gap-3 sm:gap-4 p-2 sm:p-2.5 rounded-full bg-background/50 border border-gold/25 backdrop-blur-md shadow-2xl animate-fade-up">
+        <div className="flex flex-row items-center justify-center gap-3 sm:gap-4 flex-wrap">
           <Link
             to="/register"
-            className="group inline-flex items-center gap-2 px-5 sm:px-8 py-3 sm:py-3.5 rounded-full bg-gradient-gold text-navy font-bold font-body tracking-wide shadow-gold hover:-translate-y-0.5 hover:shadow-[0_0_40px_hsl(var(--gold)/0.5)] transition-all whitespace-nowrap"
+            className="group inline-flex items-center gap-2 px-5 sm:px-8 py-3 sm:py-3.5 rounded-full bg-gradient-gold text-navy font-bold font-body tracking-wide shadow-gold hover:-translate-y-0.5  transition-all whitespace-nowrap"
           >
             Register Now
             <ArrowRight className="w-4 h-4 transition-transform group-hover:translate-x-1" />
           </Link>
           <Link
             to="/admin"
-            className="inline-flex items-center gap-2 px-5 sm:px-8 py-3 sm:py-3.5 rounded-full border border-foreground/25 text-foreground font-bold font-body tracking-wide hover:border-gold hover:text-gold transition-all whitespace-nowrap"
+            className="inline-flex items-center gap-2 px-5 sm:px-8 py-3 sm:py-3.5 rounded-full border border-gold bg-background text-foreground font-bold font-body tracking-wide hover:border-gold hover:text-gold transition-all whitespace-nowrap"
           >
             <LogIn className="w-4 h-4" />
             Login
