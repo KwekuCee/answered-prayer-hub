@@ -5,11 +5,13 @@ import HeroCountdown from "./HeroCountdown";
 /** Cinematic full-screen hero: venue background with countdown and call-to-action buttons. */
 const HeroSection = () => {
   return (
-    <section className="relative min-h-[calc(90svh-4rem)] flex items-end justify-center overflow-hidden bg-background">
-      {/* Background with slow cinematic zoom */}
-      <div className="absolute inset-x-0 top-0 bottom-48 hero-bg " />
+    <section className="relative min-h-[calc(100svh-7.5rem)] lg:min-h-[calc(100svh-4rem)] flex items-end justify-center overflow-hidden bg-background">
+      {/* Background scaled edge-to-edge down to the scroll cue */}
+      <div className="absolute inset-0 hero-bg" aria-hidden="true" />
+      {/* Vignette: black background fading smoothly into the hero artwork */}
+      <div className="absolute inset-0 pointer-events-none hero-vignette" aria-hidden="true" />
 
-      <div className="relative z-10 w-full px-4 sm:px-6 pt-6 pb-14 flex flex-col items-center justify-center gap-3.5 sm:gap-4">
+      <div className="relative z-10 w-full px-4 sm:px-6 pt-6 pb-14 sm:pb-16 flex flex-col items-center justify-center gap-3.5 sm:gap-4">
         <HeroCountdown />
 
         <div className="flex flex-row items-center justify-center gap-3 sm:gap-4 flex-wrap">
