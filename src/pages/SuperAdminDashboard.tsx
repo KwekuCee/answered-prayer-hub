@@ -35,6 +35,12 @@ import { findDuplicateAttendees, hasDuplicateAttendeeContact } from "@/utils/att
 import { normalizePrivacyMode, sanitizeChurchExportRow } from "@/utils/externalChurchAuth";
 import { formatInvitedByLabel } from "@/utils/registration";
 import { buildLiveInviterCounts, enrichInvitersWithLiveCounts } from "@/utils/churchAdminFilters";
+import {
+  buildAttendeeUpdatePayload,
+  filterChurchInviters,
+  resolveAttendeeChurchChange,
+  verifyAttendeeUpdateResult,
+} from "@/utils/superAdminAttendeeEdit";
 import { chunkArray, fetchAllPaginated } from "@/utils/supabasePagination";
 import type { Tables } from "@/integrations/supabase/types";
 import WorshipLoader from "@/components/WorshipLoader";
@@ -87,6 +93,8 @@ const SuperAdminDashboard = () => {
 
   const [editingChurch, setEditingChurch] = useState<any>(null);
   const [editingAttendee, setEditingAttendee] = useState<any>(null);
+  const [savingAttendee, setSavingAttendee] = useState(false);
+  const [attendeeEditError, setAttendeeEditError] = useState("");
   const [editingInviter, setEditingInviter] = useState<any>(null);
   const [editingAdmin, setEditingAdmin] = useState<any>(null);
   const [savingAdminChurch, setSavingAdminChurch] = useState(false);
@@ -931,29 +939,55 @@ const SuperAdminDashboard = () => {
   };
 
   const handleSaveAttendee = async () => {
-    if (!editingAttendee) return;
-    const { error } = await supabase
-      .from("members")
-      .update({
-        full_name: editingAttendee.full_name,
-        phone: editingAttendee.phone,
-        email: editingAttendee.email,
-        occupation: editingAttendee.occupation,
-        location: editingAttendee.location,
-        date_of_birth: editingAttendee.date_of_birth || null,
-        church_id: editingAttendee.church_id,
-        inviter_id: editingAttendee.inviter_id === "none" ? null : editingAttendee.inviter_id,
-      })
-      .eq("id", editingAttendee.id);
+    if (!editingAttendee || savingAttendee) return;
 
-    if (error) {
-      toast.error("Failed to save attendee.");
+    const prepared = buildAttendeeUpdatePayload(editingAttendee, inviters);
+    if (!prepared.ok) {
+      setAttendeeEditError(prepared.error);
+      toast.error(prepared.error);
       return;
     }
 
-    toast.success("Attendee updated!");
-    setEditingAttendee(null);
-    queryClient.invalidateQueries({ queryKey: ["all-attendees"] });
+    setSavingAttendee(true);
+    setAttendeeEditError("");
+    try {
+      const { data: savedRow, error } = await supabase
+        .from("members")
+        .update(prepared.payload)
+        .eq("id", editingAttendee.id)
+        .select("id, church_id, inviter_id")
+        .maybeSingle();
+
+      if (error) {
+        const msg = error.message || "Failed to save attendee.";
+        setAttendeeEditError(msg);
+        toast.error(msg);
+        return;
+      }
+
+      const verified = verifyAttendeeUpdateResult(
+        savedRow,
+        editingAttendee.id,
+        prepared.payload.church_id,
+        prepared.payload.inviter_id,
+      );
+
+      if (!verified.ok) {
+        setAttendeeEditError(verified.error);
+        toast.error(verified.error);
+        return;
+      }
+
+      toast.success("Attendee updated!");
+      setEditingAttendee(null);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["all-attendees"] }),
+        queryClient.invalidateQueries({ queryKey: ["all-inviters"] }),
+        queryClient.invalidateQueries({ queryKey: ["all-churches"] }),
+      ]);
+    } finally {
+      setSavingAttendee(false);
+    }
   };
 
   const duplicateGroups = useMemo(
@@ -1940,7 +1974,20 @@ const SuperAdminDashboard = () => {
                                 <Button size="sm" variant="ghost" aria-label={`View details for ${m.full_name}`} onClick={() => setViewingAttendee(m)} className="hover:text-gold rounded-lg" title="View Full Details">
                                   <Eye className="h-4 w-4" />
                                 </Button>
-                                <Button size="sm" variant="ghost" aria-label={`Edit ${m.full_name}`} onClick={() => setEditingAttendee({ ...m, inviter_id: m.inviter_id || "none" })} className="hover:text-gold rounded-lg">
+                                <Button
+                                  size="sm"
+                                  variant="ghost"
+                                  aria-label={`Edit ${m.full_name}`}
+                                  onClick={() => {
+                                    setAttendeeEditError("");
+                                    setEditingAttendee({
+                                      ...m,
+                                      church_id: m.church_id || "",
+                                      inviter_id: m.inviter_id || "none",
+                                    });
+                                  }}
+                                  className="hover:text-gold rounded-lg"
+                                >
                                   <Pencil className="h-4 w-4" />
                                 </Button>
                                 <Button size="sm" variant="ghost" aria-label={`Delete ${m.full_name}`} onClick={() => handleDeleteAttendee(m.id)} className="hover:text-red-400 rounded-lg">
@@ -2731,7 +2778,12 @@ const SuperAdminDashboard = () => {
                 onClick={() => {
                   const target = viewingAttendee;
                   setViewingAttendee(null);
-                  setEditingAttendee({ ...target, inviter_id: target.inviter_id || "none" });
+                  setAttendeeEditError("");
+                  setEditingAttendee({
+                    ...target,
+                    church_id: target.church_id || "",
+                    inviter_id: target.inviter_id || "none",
+                  });
                 }}
                 className="rounded-xl"
               >
@@ -2820,6 +2872,332 @@ const SuperAdminDashboard = () => {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+      {/* MODAL 2C: Edit Attendee & Assign Church / Inviter */}
+      <Dialog
+        open={!!editingAttendee}
+        onOpenChange={(open) => {
+          if (!open && !savingAttendee) {
+            setEditingAttendee(null);
+            setAttendeeEditError("");
+          }
+        }}
+      >
+        <DialogContent className="bg-zinc-950 border-gold/40 text-foreground rounded-3xl max-w-lg max-h-[90vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle className="font-display text-xl font-bold">Edit Attendee Details</DialogTitle>
+            <DialogDescription className="text-xs text-muted-foreground">
+              Update attendee details or assign them to a church center and an inviter in that church.
+            </DialogDescription>
+          </DialogHeader>
+          {editingAttendee && (() => {
+            const churchInviters = filterChurchInviters(inviters, editingAttendee.church_id);
+            return (
+              <div className="space-y-4 py-2">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="space-y-1.5">
+                    <Label htmlFor="edit-attendee-name" className="text-xs">Full Name *</Label>
+                    <Input
+                      id="edit-attendee-name"
+                      value={editingAttendee.full_name || ""}
+                      onChange={(e) => {
+                        setAttendeeEditError("");
+                        setEditingAttendee((p: any) => p ? { ...p, full_name: e.target.value } : null);
+                      }}
+                      className="bg-zinc-900 border-border/60"
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="edit-attendee-phone" className="text-xs">Phone *</Label>
+                    <Input
+                      id="edit-attendee-phone"
+                      value={editingAttendee.phone || ""}
+                      onChange={(e) => {
+                        setAttendeeEditError("");
+                        setEditingAttendee((p: any) => p ? { ...p, phone: e.target.value } : null);
+                      }}
+                      className="bg-zinc-900 border-border/60"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="space-y-1.5">
+                    <Label htmlFor="edit-attendee-email" className="text-xs">Email</Label>
+                    <Input
+                      id="edit-attendee-email"
+                      value={editingAttendee.email || ""}
+                      onChange={(e) => setEditingAttendee((p: any) => p ? { ...p, email: e.target.value } : null)}
+                      className="bg-zinc-900 border-border/60"
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="edit-attendee-dob" className="text-xs">Date of Birth</Label>
+                    <Input
+                      id="edit-attendee-dob"
+                      type="date"
+                      value={editingAttendee.date_of_birth || ""}
+                      onChange={(e) => {
+                        setAttendeeEditError("");
+                        setEditingAttendee((p: any) => p ? { ...p, date_of_birth: e.target.value } : null);
+                      }}
+                      className="bg-zinc-900 border-border/60"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="space-y-1.5">
+                    <Label htmlFor="edit-attendee-occupation" className="text-xs">Occupation</Label>
+                    <Input
+                      id="edit-attendee-occupation"
+                      value={editingAttendee.occupation || ""}
+                      onChange={(e) => setEditingAttendee((p: any) => p ? { ...p, occupation: e.target.value } : null)}
+                      className="bg-zinc-900 border-border/60"
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="edit-attendee-location" className="text-xs">Location</Label>
+                    <Input
+                      id="edit-attendee-location"
+                      value={editingAttendee.location || ""}
+                      onChange={(e) => setEditingAttendee((p: any) => p ? { ...p, location: e.target.value } : null)}
+                      className="bg-zinc-900 border-border/60"
+                    />
+                  </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  <Label htmlFor="edit-attendee-church" className="text-xs">Church Center *</Label>
+                  <Select
+                    value={editingAttendee.church_id || ""}
+                    disabled={savingAttendee}
+                    onValueChange={(nextChurchId) => {
+                      setAttendeeEditError("");
+                      setEditingAttendee((p: any) =>
+                        p ? resolveAttendeeChurchChange(p, nextChurchId, inviters) : null,
+                      );
+                    }}
+                  >
+                    <SelectTrigger id="edit-attendee-church" className="bg-zinc-900 border-border/60">
+                      <SelectValue placeholder="Select church center" />
+                    </SelectTrigger>
+                    <SelectContent className="bg-zinc-950 border-gold/30 max-h-60">
+                      {churches.map((c) => (
+                        <SelectItem key={c.id} value={c.id}>
+                          {c.name}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                <div className="space-y-1.5">
+                  <Label htmlFor="edit-attendee-inviter" className="text-xs">Invited By (Church Inviters)</Label>
+                  <Select
+                    value={editingAttendee.inviter_id || "none"}
+                    disabled={savingAttendee || !editingAttendee.church_id}
+                    onValueChange={(val) => {
+                      setAttendeeEditError("");
+                      setEditingAttendee((p: any) => p ? { ...p, inviter_id: val } : null);
+                    }}
+                  >
+                    <SelectTrigger id="edit-attendee-inviter" className="bg-zinc-900 border-border/60">
+                      <SelectValue placeholder="Select inviter" />
+                    </SelectTrigger>
+                    <SelectContent className="bg-zinc-950 border-gold/30 max-h-60">
+                      <SelectItem value="none">Self-Invite (No Inviter)</SelectItem>
+                      {churchInviters.map((inv) => (
+                        <SelectItem key={inv.id} value={inv.id}>
+                          {inv.full_name}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  <p className="text-[11px] text-muted-foreground">
+                    {!editingAttendee.church_id
+                      ? "Select a church first to view its inviters."
+                      : churchInviters.length === 0
+                        ? "No inviters registered in this church yet (will save as Self-Invite)."
+                        : `Showing ${churchInviters.length} inviter${churchInviters.length === 1 ? "" : "s"} in the selected church.`}
+                  </p>
+                </div>
+
+                {attendeeEditError && (
+                  <p role="alert" className="text-sm text-destructive break-words">
+                    {attendeeEditError}
+                  </p>
+                )}
+              </div>
+            );
+          })()}
+          <DialogFooter>
+            <Button
+              variant="outline"
+              disabled={savingAttendee}
+              onClick={() => {
+                setEditingAttendee(null);
+                setAttendeeEditError("");
+              }}
+              className="rounded-xl"
+            >
+              Cancel
+            </Button>
+            <Button
+              disabled={savingAttendee || !editingAttendee?.church_id}
+              onClick={handleSaveAttendee}
+              className="bg-gradient-gold text-navy font-bold rounded-xl shadow-gold"
+            >
+              {savingAttendee ? "Saving..." : "Save Changes"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* MODAL 2D: Add Attendee */}
+      <Dialog open={isAddingAttendee} onOpenChange={setIsAddingAttendee}>
+        <DialogContent className="bg-zinc-950 border-gold/40 text-foreground rounded-3xl max-w-lg max-h-[90vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle className="font-display text-xl font-bold">Add New Attendee</DialogTitle>
+            <DialogDescription className="text-xs text-muted-foreground">
+              Register an attendee directly and assign them to a church and inviter.
+            </DialogDescription>
+          </DialogHeader>
+          {(() => {
+            const newChurchInviters = filterChurchInviters(inviters, newAttendee.church_id);
+            return (
+              <div className="space-y-4 py-2">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="space-y-1.5">
+                    <Label className="text-xs">Full Name *</Label>
+                    <Input value={newAttendee.full_name} onChange={e => setNewAttendee((p: any) => ({ ...p, full_name: e.target.value }))} className="bg-zinc-900 border-border/60" />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label className="text-xs">Phone *</Label>
+                    <Input value={newAttendee.phone} onChange={e => setNewAttendee((p: any) => ({ ...p, phone: e.target.value }))} className="bg-zinc-900 border-border/60" />
+                  </div>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="space-y-1.5">
+                    <Label className="text-xs">Email</Label>
+                    <Input value={newAttendee.email} onChange={e => setNewAttendee((p: any) => ({ ...p, email: e.target.value }))} className="bg-zinc-900 border-border/60" />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label className="text-xs">Date of Birth</Label>
+                    <Input type="date" value={newAttendee.date_of_birth} onChange={e => setNewAttendee((p: any) => ({ ...p, date_of_birth: e.target.value }))} className="bg-zinc-900 border-border/60" />
+                  </div>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="space-y-1.5">
+                    <Label className="text-xs">Occupation</Label>
+                    <Input value={newAttendee.occupation} onChange={e => setNewAttendee((p: any) => ({ ...p, occupation: e.target.value }))} className="bg-zinc-900 border-border/60" />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label className="text-xs">Location</Label>
+                    <Input value={newAttendee.location} onChange={e => setNewAttendee((p: any) => ({ ...p, location: e.target.value }))} className="bg-zinc-900 border-border/60" />
+                  </div>
+                </div>
+                <div className="space-y-1.5">
+                  <Label className="text-xs">Church Center *</Label>
+                  <Select
+                    value={newAttendee.church_id}
+                    onValueChange={(nextChurchId) =>
+                      setNewAttendee((p: any) => resolveAttendeeChurchChange(p, nextChurchId, inviters))
+                    }
+                  >
+                    <SelectTrigger className="bg-zinc-900 border-border/60">
+                      <SelectValue placeholder="Select church center" />
+                    </SelectTrigger>
+                    <SelectContent className="bg-zinc-950 border-gold/30 max-h-60">
+                      {churches.map((c) => (
+                        <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="space-y-1.5">
+                  <Label className="text-xs">Invited By</Label>
+                  <Select
+                    value={newAttendee.inviter_id || "none"}
+                    disabled={!newAttendee.church_id}
+                    onValueChange={(val) => setNewAttendee((p: any) => ({ ...p, inviter_id: val }))}
+                  >
+                    <SelectTrigger className="bg-zinc-900 border-border/60">
+                      <SelectValue placeholder="Select inviter" />
+                    </SelectTrigger>
+                    <SelectContent className="bg-zinc-950 border-gold/30 max-h-60">
+                      <SelectItem value="none">Self-Invite (No Inviter)</SelectItem>
+                      {newChurchInviters.map((inv) => (
+                        <SelectItem key={inv.id} value={inv.id}>{inv.full_name}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              </div>
+            );
+          })()}
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setIsAddingAttendee(false)} className="rounded-xl">Cancel</Button>
+            <Button onClick={handleCreateAttendee} className="bg-gradient-gold text-navy font-bold rounded-xl shadow-gold">Add Attendee</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* MODAL 2E: Edit Inviter */}
+      <Dialog open={!!editingInviter} onOpenChange={open => !open && setEditingInviter(null)}>
+        <DialogContent className="bg-zinc-950 border-gold/40 text-foreground rounded-3xl max-w-md">
+          <DialogHeader>
+            <DialogTitle className="font-display text-xl font-bold">Edit Inviter Details</DialogTitle>
+          </DialogHeader>
+          {editingInviter && (
+            <div className="space-y-4 py-2">
+              <div className="space-y-1.5"><Label className="text-xs">Full Name *</Label><Input value={editingInviter.full_name || ""} onChange={e => setEditingInviter((p: any) => ({ ...p, full_name: e.target.value }))} className="bg-zinc-900 border-border/60" /></div>
+              <div className="space-y-1.5"><Label className="text-xs">Phone *</Label><Input value={editingInviter.phone || ""} onChange={e => setEditingInviter((p: any) => ({ ...p, phone: e.target.value }))} className="bg-zinc-900 border-border/60" /></div>
+              <div className="space-y-1.5"><Label className="text-xs">Email *</Label><Input value={editingInviter.email || ""} onChange={e => setEditingInviter((p: any) => ({ ...p, email: e.target.value }))} className="bg-zinc-900 border-border/60" /></div>
+              <div className="space-y-1.5">
+                <Label className="text-xs">Church Center *</Label>
+                <Select value={editingInviter.church_id || ""} onValueChange={val => setEditingInviter((p: any) => ({ ...p, church_id: val }))}>
+                  <SelectTrigger className="bg-zinc-900 border-border/60"><SelectValue placeholder="Select church center" /></SelectTrigger>
+                  <SelectContent className="bg-zinc-950 border-gold/30 max-h-60">
+                    {churches.map((c) => <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>)}
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+          )}
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setEditingInviter(null)} className="rounded-xl">Cancel</Button>
+            <Button onClick={handleSaveInviter} className="bg-gradient-gold text-navy font-bold rounded-xl shadow-gold">Save Changes</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* MODAL 2F: Add Inviter */}
+      <Dialog open={isAddingInviter} onOpenChange={setIsAddingInviter}>
+        <DialogContent className="bg-zinc-950 border-gold/40 text-foreground rounded-3xl max-w-md">
+          <DialogHeader>
+            <DialogTitle className="font-display text-xl font-bold">Add New Inviter</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-4 py-2">
+            <div className="space-y-1.5"><Label className="text-xs">Full Name *</Label><Input value={newInviter.full_name} onChange={e => setNewInviter((p: any) => ({ ...p, full_name: e.target.value }))} className="bg-zinc-900 border-border/60" /></div>
+            <div className="space-y-1.5"><Label className="text-xs">Phone *</Label><Input value={newInviter.phone} onChange={e => setNewInviter((p: any) => ({ ...p, phone: e.target.value }))} className="bg-zinc-900 border-border/60" /></div>
+            <div className="space-y-1.5"><Label className="text-xs">Email *</Label><Input value={newInviter.email} onChange={e => setNewInviter((p: any) => ({ ...p, email: e.target.value }))} className="bg-zinc-900 border-border/60" /></div>
+            <div className="space-y-1.5">
+              <Label className="text-xs">Church Center *</Label>
+              <Select value={newInviter.church_id} onValueChange={val => setNewInviter((p: any) => ({ ...p, church_id: val }))}>
+                <SelectTrigger className="bg-zinc-900 border-border/60"><SelectValue placeholder="Select church center" /></SelectTrigger>
+                <SelectContent className="bg-zinc-950 border-gold/30 max-h-60">
+                  {churches.map((c) => <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>)}
+                </SelectContent>
+              </Select>
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setIsAddingInviter(false)} className="rounded-xl">Cancel</Button>
+            <Button onClick={handleCreateInviter} className="bg-gradient-gold text-navy font-bold rounded-xl shadow-gold">Add Inviter</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
       <DuplicateAttendeesDialog
         open={duplicateDialogOpen}
         onOpenChange={setDuplicateDialogOpen}
