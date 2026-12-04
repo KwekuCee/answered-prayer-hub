@@ -24,6 +24,7 @@ export type Database = {
           target_type: string | null
           user_id: string | null
         }
+        ComputedFields: never
         Insert: {
           action: string
           created_at?: string
@@ -53,6 +54,7 @@ export type Database = {
           name: string
           program_id: string | null
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           departure_time?: string | null
@@ -88,6 +90,7 @@ export type Database = {
           target: number
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           confirmed?: number
           created_at?: string
@@ -117,6 +120,7 @@ export type Database = {
           invite_count: number
           phone: string
         }
+        ComputedFields: never
         Insert: {
           church_id: string
           confirmed_count?: number
@@ -155,6 +159,7 @@ export type Database = {
           message: string
           user_name: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           id?: string
@@ -181,6 +186,7 @@ export type Database = {
           program_id: string | null
           viewer_key: string | null
         }
+        ComputedFields: never
         Insert: {
           contact?: string | null
           id?: string
@@ -217,6 +223,7 @@ export type Database = {
           metadata: Json | null
           viewer_key: string | null
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           event: string
@@ -239,6 +246,7 @@ export type Database = {
           id: string
           recorded_at: string
         }
+        ComputedFields: never
         Insert: {
           count?: number
           id?: string
@@ -259,6 +267,7 @@ export type Database = {
           updated_at: string
           url: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           id?: string
@@ -283,6 +292,7 @@ export type Database = {
           last_seen: string
           session_id: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           id?: string
@@ -314,6 +324,7 @@ export type Database = {
           occupation: string | null
           phone: string
         }
+        ComputedFields: never
         Insert: {
           church_id: string
           confirmed?: boolean
@@ -370,6 +381,7 @@ export type Database = {
           user_id: string
           username: string
         }
+        ComputedFields: never
         Insert: {
           church_id?: string | null
           created_at?: string
@@ -412,6 +424,7 @@ export type Database = {
           start_date: string | null
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           completed_at?: string | null
           created_at?: string
@@ -446,7 +459,7 @@ export type Database = {
           delivery_city: string
           delivery_notes: string | null
           id: string
-          items: Json
+          items: NonNullable<Json>
           order_number: string
           payment_confirmed: boolean
           payment_confirmed_at: string | null
@@ -456,6 +469,7 @@ export type Database = {
           total_amount: number
           whatsapp_notified: boolean
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           customer_email?: string | null
@@ -465,7 +479,7 @@ export type Database = {
           delivery_city?: string
           delivery_notes?: string | null
           id?: string
-          items?: Json
+          items?: NonNullable<Json>
           order_number: string
           payment_confirmed?: boolean
           payment_confirmed_at?: string | null
@@ -484,7 +498,7 @@ export type Database = {
           delivery_city?: string
           delivery_notes?: string | null
           id?: string
-          items?: Json
+          items?: NonNullable<Json>
           order_number?: string
           payment_confirmed?: boolean
           payment_confirmed_at?: string | null
@@ -499,26 +513,23 @@ export type Database = {
       shop_products: {
         Row: {
           category: string
-          compare_at_price: number | null
           created_at: string
           description: string
           id: string
           image_url: string
-          images: Json
           is_active: boolean
           name: string
           price: number
           stock: number
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           category?: string
-          compare_at_price?: number | null
           created_at?: string
           description?: string
           id?: string
           image_url?: string
-          images?: Json
           is_active?: boolean
           name: string
           price?: number
@@ -527,12 +538,10 @@ export type Database = {
         }
         Update: {
           category?: string
-          compare_at_price?: number | null
           created_at?: string
           description?: string
           id?: string
           image_url?: string
-          images?: Json
           is_active?: boolean
           name?: string
           price?: number
@@ -549,6 +558,7 @@ export type Database = {
           updated_at: string
           whatsapp_number: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           id?: string
@@ -574,6 +584,7 @@ export type Database = {
           id: string
           is_approved: boolean
         }
+        ComputedFields: never
         Insert: {
           author_name: string
           church_name?: string | null
@@ -598,6 +609,7 @@ export type Database = {
           role: Database["public"]["Enums"]["app_role"]
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           id?: string
           role: Database["public"]["Enums"]["app_role"]
@@ -615,10 +627,13 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
-      current_admin_church: { Args: never; Returns: string }
+      current_admin_church: {
+        Args: Record<PropertyKey, never>
+        Returns: string
+      }
       delete_admin_user: { Args: { target_user_id: string }; Returns: boolean }
       get_public_shop_settings: {
-        Args: never
+        Args: Record<PropertyKey, never>
         Returns: {
           store_notice: string
           updated_at: string
@@ -633,7 +648,7 @@ export type Database = {
         Returns: boolean
       }
       list_public_inviters: {
-        Args: never
+        Args: Record<PropertyKey, never>
         Returns: {
           church_id: string
           church_name: string
@@ -641,7 +656,7 @@ export type Database = {
           id: string
         }[]
       }
-      public_member_count: { Args: never; Returns: number }
+      public_member_count: { Args: Record<PropertyKey, never>; Returns: number }
     }
     Enums: {
       app_role: "super_admin" | "church_admin"
