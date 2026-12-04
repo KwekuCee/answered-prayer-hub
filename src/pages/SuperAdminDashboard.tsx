@@ -36,6 +36,7 @@ import { normalizePrivacyMode, sanitizeChurchExportRow } from "@/utils/externalC
 import { formatInvitedByLabel } from "@/utils/registration";
 import { buildLiveInviterCounts, enrichInvitersWithLiveCounts } from "@/utils/churchAdminFilters";
 import { chunkArray, fetchAllPaginated } from "@/utils/supabasePagination";
+import type { Tables } from "@/integrations/supabase/types";
 import WorshipLoader from "@/components/WorshipLoader";
 
 const SuperAdminShopSection = React.lazy(() => import("@/components/admin/SuperAdminShopSection"));
@@ -159,7 +160,7 @@ const SuperAdminDashboard = () => {
   const { data: attendees = [] } = useQuery({
     queryKey: ["all-attendees"],
     queryFn: () =>
-      fetchAllPaginated(
+      fetchAllPaginated<Tables<"members"> & { program_id?: string | null; category?: string; dignitary_office?: string; inviters: { full_name: string } | null; churches: { id: string; name: string; is_external?: boolean; privacy_mode?: string } | null }>(
         async (from, to) =>
           await supabase
             .from("members")
@@ -173,7 +174,7 @@ const SuperAdminDashboard = () => {
   const { data: inviters = [] } = useQuery({
     queryKey: ["all-inviters"],
     queryFn: () =>
-      fetchAllPaginated(
+      fetchAllPaginated<Tables<"inviters"> & { churches: { name: string } | null }>(
         async (from, to) =>
           await supabase
             .from("inviters")
@@ -187,7 +188,7 @@ const SuperAdminDashboard = () => {
   const { data: churches = [], isLoading: churchesLoading, isError: churchesError } = useQuery({
     queryKey: ["all-churches"],
     queryFn: () =>
-      fetchAllPaginated(
+      fetchAllPaginated<Tables<"churches"> & { is_external?: boolean; privacy_mode?: string; pastor_name?: string; pastor_email?: string; pastor_phone?: string; location?: string; delegation_notes?: string }>(
         async (from, to) =>
           await supabase
             .from("churches")
@@ -201,7 +202,7 @@ const SuperAdminDashboard = () => {
   const { data: admins = [] } = useQuery({
     queryKey: ["all-admins"],
     queryFn: async () => {
-      const profilesData = await fetchAllPaginated(
+      const profilesData = await fetchAllPaginated<Tables<"profiles"> & { churches: { name: string } | null }>(
         async (from, to) =>
           await supabase
             .from("profiles")
@@ -262,7 +263,7 @@ const SuperAdminDashboard = () => {
   const { data: liveParticipants = [] } = useQuery({
     queryKey: ["live-participants"],
     queryFn: () =>
-      fetchAllPaginated(
+      fetchAllPaginated<Tables<"live_participants">>(
         async (from, to) =>
           await supabase
             .from("live_participants")
@@ -276,7 +277,7 @@ const SuperAdminDashboard = () => {
   const { data: testimonials = [] } = useQuery({
     queryKey: ["all-testimonials"],
     queryFn: () =>
-      fetchAllPaginated(
+      fetchAllPaginated<Tables<"testimonials">>(
         async (from, to) =>
           await supabase
             .from("testimonials")

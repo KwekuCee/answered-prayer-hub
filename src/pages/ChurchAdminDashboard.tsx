@@ -174,7 +174,7 @@ const ChurchAdminDashboard = () => {
     queryFn: async () => {
       if (!churchId) return [];
       try {
-        return await fetchAllPaginated<Tables<"members"> & { inviters: { full_name: string } | null }>(
+        return await fetchAllPaginated<Tables<"members"> & { program_id?: string | null; inviters: { full_name: string } | null }>(
           async (from, to) =>
             await supabase
               .from("members")
