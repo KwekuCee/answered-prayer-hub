@@ -106,3 +106,41 @@ export function enrichInvitersWithLiveCounts<T extends ChurchAdminInviterSummary
     };
   });
 }
+
+export function filterIdsToConfirm<T extends Pick<FilterableAttendee, "id" | "confirmed">>(
+  attendees: readonly T[],
+): string[] {
+  return attendees.filter((attendee) => !attendee.confirmed).map((attendee) => attendee.id);
+}
+
+export function filterIdsToUnconfirm<T extends Pick<FilterableAttendee, "id" | "confirmed">>(
+  attendees: readonly T[],
+): string[] {
+  return attendees.filter((attendee) => Boolean(attendee.confirmed)).map((attendee) => attendee.id);
+}
+
+export function partitionAttendeeIdsByConfirmation<
+  T extends Pick<FilterableAttendee, "id" | "confirmed">,
+>(
+  attendees: readonly T[],
+  selectedIds: readonly string[],
+): { confirmableIds: string[]; unconfirmableIds: string[] } {
+  if (selectedIds.length === 0) {
+    return { confirmableIds: [], unconfirmableIds: [] };
+  }
+  const selectedSet = new Set(selectedIds);
+  const confirmableIds: string[] = [];
+  const unconfirmableIds: string[] = [];
+
+  for (const attendee of attendees) {
+    if (!selectedSet.has(attendee.id)) continue;
+    if (attendee.confirmed) {
+      unconfirmableIds.push(attendee.id);
+    } else {
+      confirmableIds.push(attendee.id);
+    }
+  }
+
+  return { confirmableIds, unconfirmableIds };
+}
+

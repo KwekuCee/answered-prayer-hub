@@ -5,7 +5,10 @@ import {
   buildLiveInviterCounts,
   enrichInvitersWithLiveCounts,
   filterChurchAttendees,
+  filterIdsToConfirm,
+  filterIdsToUnconfirm,
   getAttendeesForInviter,
+  partitionAttendeeIdsByConfirmation,
 } from "./churchAdminFilters";
 
 const sampleAttendees = [
@@ -68,3 +71,22 @@ test("buildLiveInviterCounts handles over 150 attendees without capping", () => 
   assert.equal(enriched[0].invite_count, 240);
   assert.equal(enriched[0].confirmed_count, 120);
 });
+
+test("confirm and unconfirm ID helpers accurately partition attendee selections", () => {
+  assert.deepEqual(filterIdsToConfirm(sampleAttendees), ["m2", "m3"]);
+  assert.deepEqual(filterIdsToUnconfirm(sampleAttendees), ["m1", "m4"]);
+
+  assert.deepEqual(partitionAttendeeIdsByConfirmation(sampleAttendees, []), {
+    confirmableIds: [],
+    unconfirmableIds: [],
+  });
+
+  assert.deepEqual(
+    partitionAttendeeIdsByConfirmation(sampleAttendees, ["m1", "m2", "m4", "missing"]),
+    {
+      confirmableIds: ["m2"],
+      unconfirmableIds: ["m1", "m4"],
+    },
+  );
+});
+

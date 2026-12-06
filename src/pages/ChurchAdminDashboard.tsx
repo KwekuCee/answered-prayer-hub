@@ -13,7 +13,7 @@ import { Label } from "@/components/ui/label";
 import { toast } from "sonner";
 import {
   LayoutDashboard, Users, UserCheck, Download, LogOut, Menu, X,
-  CheckCircle2, Clock, Target, Pencil, Trash2, Search, PlusCircle,
+  CheckCircle2, XCircle, Clock, Target, Pencil, Trash2, Search, PlusCircle,
   ChevronLeft, ChevronRight, Building2, Trophy, ArrowUpRight, ArrowLeft, Lock, LockOpen
 } from "lucide-react";
 import logo from "@/assets/logo.webp";
@@ -30,7 +30,13 @@ import {
   dispatchVercelAttendeeWelcomeEmail,
   dispatchVercelChurchAttendeeAlert,
 } from "@/lib/vercel-alerts";
-import { buildLiveInviterCounts, enrichInvitersWithLiveCounts } from "@/utils/churchAdminFilters";
+import {
+  buildLiveInviterCounts,
+  enrichInvitersWithLiveCounts,
+  filterIdsToConfirm,
+  filterIdsToUnconfirm,
+  partitionAttendeeIdsByConfirmation,
+} from "@/utils/churchAdminFilters";
 import { createSupabaseDirectoryCaller, fetchPublicChurchesWithCache } from "@/utils/publicDirectoryCache";
 import { chunkArray, fetchAllPaginated } from "@/utils/supabasePagination";
 import type { Tables } from "@/integrations/supabase/types";
@@ -52,6 +58,7 @@ const ChurchAdminDashboard = () => {
   const [selectedInviter, setSelectedInviter] = useState<any | null>(null);
   const [inviterAttendeeSearch, setInviterAttendeeSearch] = useState("");
   const [selectedInviterAttendeeIds, setSelectedInviterAttendeeIds] = useState<string[]>([]);
+  const [selectedAttendeeIds, setSelectedAttendeeIds] = useState<string[]>([]);
   const [confirmingSelected, setConfirmingSelected] = useState(false);
   const [duplicateDialogOpen, setDuplicateDialogOpen] = useState(false);
   const [deletingDuplicates, setDeletingDuplicates] = useState(false);
@@ -369,61 +376,73 @@ const ChurchAdminDashboard = () => {
     }
   };
 
+  const invalidateConfirmationQueries = async () => {
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ["attendees", churchId] }),
+      queryClient.invalidateQueries({ queryKey: ["inviters", churchId] }),
+      queryClient.invalidateQueries({ queryKey: ["church", churchId] }),
+    ]);
+  };
+
   const handleConfirm = async (attendeeId: string, currentStatus: boolean) => {
-    const { error } = await supabase.from("members").update({ confirmed: !currentStatus }).eq("id", attendeeId);
+    const nextConfirmed = !currentStatus;
+    const { error } = await supabase
+      .from("members")
+      .update({ confirmed: nextConfirmed })
+      .eq("id", attendeeId);
     if (error) {
       toast.error("Failed to update status.");
       return;
     }
 
-    toast.success(!currentStatus ? "Attendee confirmed!" : "Confirmation status updated.");
-    queryClient.invalidateQueries({ queryKey: ["attendees", churchId] });
-    queryClient.invalidateQueries({ queryKey: ["inviters", churchId] });
+    toast.success(nextConfirmed ? "Attendee confirmed!" : "Attendee unconfirmed.");
+    await invalidateConfirmationQueries();
   };
 
-  const handleConfirmSelected = async (ids: string[]) => {
+  const handleBatchConfirmStatus = async (ids: string[], nextConfirmed: boolean) => {
     if (!churchId || ids.length === 0) return;
     setConfirmingSelected(true);
     try {
       for (const idChunk of chunkArray(ids, 100)) {
         const { error } = await supabase
           .from("members")
-          .update({ confirmed: true })
+          .update({ confirmed: nextConfirmed })
           .eq("church_id", churchId)
           .in("id", idChunk);
 
         if (error) {
-          toast.error("Failed to confirm selected attendees.");
+          toast.error(
+            nextConfirmed
+              ? "Failed to confirm selected attendees."
+              : "Failed to unconfirm selected attendees."
+          );
           return;
         }
       }
 
-      toast.success(`${ids.length} attendee${ids.length === 1 ? "" : "s"} confirmed!`);
+      toast.success(
+        `${ids.length} attendee${ids.length === 1 ? "" : "s"} ${
+          nextConfirmed ? "confirmed!" : "unconfirmed."
+        }`
+      );
       setSelectedInviterAttendeeIds((prev) => prev.filter((id) => !ids.includes(id)));
-      queryClient.invalidateQueries({ queryKey: ["attendees", churchId] });
-      queryClient.invalidateQueries({ queryKey: ["inviters", churchId] });
+      setSelectedAttendeeIds((prev) => prev.filter((id) => !ids.includes(id)));
+      await invalidateConfirmationQueries();
     } finally {
       setConfirmingSelected(false);
     }
   };
 
   const handleConfirmAllPending = async () => {
-    if (!churchId || pendingCount === 0) return;
+    const pendingIds = filterIdsToConfirm(programAttendees);
+    if (!churchId || pendingIds.length === 0) return;
+    await handleBatchConfirmStatus(pendingIds, true);
+  };
 
-    const { error } = await supabase
-      .from("members")
-      .update({ confirmed: true })
-      .eq("church_id", churchId)
-      .eq("confirmed", false);
-
-    if (error) {
-      toast.error("Failed to confirm all pending attendees.");
-      return;
-    }
-
-    toast.success("All pending attendees have been confirmed.");
-    queryClient.invalidateQueries({ queryKey: ["attendees", churchId] });
-    queryClient.invalidateQueries({ queryKey: ["inviters", churchId] });
+  const handleUnconfirmAllConfirmed = async () => {
+    const confirmedIds = filterIdsToUnconfirm(programAttendees);
+    if (!churchId || confirmedIds.length === 0) return;
+    await handleBatchConfirmStatus(confirmedIds, false);
   };
 
   const handleDeleteInviter = async (inviterId: string) => {
@@ -1142,26 +1161,63 @@ const ChurchAdminDashboard = () => {
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
-                  {selectedInviterAttendeeIds.length > 0 && (
-                    <Button
-                      size="sm"
-                      disabled={confirmingSelected}
-                      onClick={() => handleConfirmSelected(selectedInviterAttendeeIds)}
-                      className="bg-gradient-gold text-navy font-bold rounded-xl gap-1.5 text-xs shadow-gold"
-                    >
-                      <CheckCircle2 className="h-4 w-4" />
-                      {confirmingSelected ? "Confirming..." : `Confirm Selected (${selectedInviterAttendeeIds.length})`}
-                    </Button>
-                  )}
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    disabled={confirmingSelected || inviterAttendees.every((m) => m.confirmed)}
-                    onClick={() => handleConfirmSelected(inviterAttendees.filter((m) => !m.confirmed).map((m) => m.id))}
-                    className="rounded-xl text-xs"
-                  >
-                    Confirm All Unconfirmed
-                  </Button>
+                  {(() => {
+                    const { confirmableIds, unconfirmableIds } = partitionAttendeeIdsByConfirmation(
+                      inviterAttendees,
+                      selectedInviterAttendeeIds
+                    );
+                    const allUnconfirmedIds = filterIdsToConfirm(inviterAttendees);
+                    const allConfirmedIds = filterIdsToUnconfirm(inviterAttendees);
+                    return (
+                      <>
+                        {confirmableIds.length > 0 && (
+                          <Button
+                            size="sm"
+                            disabled={confirmingSelected}
+                            onClick={() => handleBatchConfirmStatus(confirmableIds, true)}
+                            className="bg-gradient-gold text-navy font-bold rounded-xl gap-1.5 text-xs shadow-gold"
+                          >
+                            <CheckCircle2 className="h-4 w-4" />
+                            {confirmingSelected
+                              ? "Updating..."
+                              : `Confirm Selected (${confirmableIds.length})`}
+                          </Button>
+                        )}
+                        {unconfirmableIds.length > 0 && (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            disabled={confirmingSelected}
+                            onClick={() => handleBatchConfirmStatus(unconfirmableIds, false)}
+                            className="rounded-xl gap-1.5 text-xs border-amber-500/40 text-amber-300 hover:bg-amber-500/10"
+                          >
+                            <XCircle className="h-4 w-4" />
+                            {confirmingSelected
+                              ? "Updating..."
+                              : `Unconfirm Selected (${unconfirmableIds.length})`}
+                          </Button>
+                        )}
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={confirmingSelected || allUnconfirmedIds.length === 0}
+                          onClick={() => handleBatchConfirmStatus(allUnconfirmedIds, true)}
+                          className="rounded-xl text-xs"
+                        >
+                          Confirm All Unconfirmed
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={confirmingSelected || allConfirmedIds.length === 0}
+                          onClick={() => handleBatchConfirmStatus(allConfirmedIds, false)}
+                          className="rounded-xl text-xs border-amber-500/40 text-amber-300 hover:bg-amber-500/10"
+                        >
+                          Unconfirm All Confirmed
+                        </Button>
+                      </>
+                    );
+                  })()}
                   <Button
                     variant="outline"
                     size="sm"
@@ -1244,10 +1300,15 @@ const ChurchAdminDashboard = () => {
                             <Button
                               size="sm"
                               variant={m.confirmed ? "outline" : "default"}
+                              aria-label={m.confirmed ? `Unconfirm ${m.full_name}` : `Confirm ${m.full_name}`}
                               onClick={() => handleConfirm(m.id, m.confirmed)}
-                              className={!m.confirmed ? "bg-gradient-gold text-navy font-bold rounded-xl text-xs px-3" : "rounded-xl text-xs"}
+                              className={
+                                !m.confirmed
+                                  ? "bg-gradient-gold text-navy font-bold rounded-xl text-xs px-3"
+                                  : "rounded-xl text-xs border-amber-500/40 text-amber-300 hover:bg-amber-500/10"
+                              }
                             >
-                              {m.confirmed ? "Undo" : "Confirm"}
+                              {m.confirmed ? "Unconfirm" : "Confirm"}
                             </Button>
                           </TableCell>
                         </TableRow>
@@ -1285,6 +1346,43 @@ const ChurchAdminDashboard = () => {
                   <Button onClick={() => setIsAddingAttendee(true)} className="bg-gradient-gold text-navy font-bold rounded-2xl gap-2 shadow-gold hover:shadow-gold/80 h-11 px-4 text-xs">
                     <PlusCircle className="h-4 w-4" /> Add Attendee
                   </Button>
+                  {(() => {
+                    const { confirmableIds, unconfirmableIds } = partitionAttendeeIdsByConfirmation(
+                      programAttendees,
+                      selectedAttendeeIds
+                    );
+                    return (
+                      <>
+                        {confirmableIds.length > 0 && (
+                          <Button
+                            size="sm"
+                            disabled={confirmingSelected}
+                            onClick={() => handleBatchConfirmStatus(confirmableIds, true)}
+                            className="bg-gradient-gold text-navy font-bold rounded-xl gap-1.5 text-xs h-10 shadow-gold"
+                          >
+                            <CheckCircle2 className="h-4 w-4" />
+                            {confirmingSelected
+                              ? "Updating..."
+                              : `Confirm Selected (${confirmableIds.length})`}
+                          </Button>
+                        )}
+                        {unconfirmableIds.length > 0 && (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            disabled={confirmingSelected}
+                            onClick={() => handleBatchConfirmStatus(unconfirmableIds, false)}
+                            className="rounded-xl gap-1.5 text-xs h-10 border-amber-500/40 text-amber-300 hover:bg-amber-500/10"
+                          >
+                            <XCircle className="h-4 w-4" />
+                            {confirmingSelected
+                              ? "Updating..."
+                              : `Unconfirm Selected (${unconfirmableIds.length})`}
+                          </Button>
+                        )}
+                      </>
+                    );
+                  })()}
                   <Select value={statusFilter} onValueChange={(v) => { setStatusFilter(v as AttendeeFilter); setAttendeePage(1); }}>
                     <SelectTrigger aria-label="Filter by confirmation status" className="w-[155px] bg-zinc-900 border-border/60 rounded-xl h-10 text-xs text-foreground">
                       <SelectValue placeholder="Status Filter" />
@@ -1307,7 +1405,24 @@ const ChurchAdminDashboard = () => {
                       ))}
                     </SelectContent>
                   </Select>
-                  <Button size="sm" variant="outline" onClick={handleConfirmAllPending} disabled={pendingCount === 0} className="rounded-xl text-xs h-10">Confirm All Pending</Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={handleConfirmAllPending}
+                    disabled={pendingCount === 0 || confirmingSelected}
+                    className="rounded-xl text-xs h-10"
+                  >
+                    Confirm All Pending
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={handleUnconfirmAllConfirmed}
+                    disabled={confirmedCount === 0 || confirmingSelected}
+                    className="rounded-xl text-xs h-10 border-amber-500/40 text-amber-300 hover:bg-amber-500/10"
+                  >
+                    Unconfirm All Confirmed
+                  </Button>
                   <Button
                     size="sm"
                     variant="outline"
@@ -1328,6 +1443,23 @@ const ChurchAdminDashboard = () => {
                   <Table>
                     <TableHeader className="bg-zinc-900/90 border-b border-border/60">
                       <TableRow>
+                        <TableHead className="w-10 text-center">
+                          <Checkbox
+                            aria-label="Select all attendees on page"
+                            checked={
+                              paginatedAttendees.length > 0 &&
+                              paginatedAttendees.every((m) => selectedAttendeeIds.includes(m.id))
+                            }
+                            onCheckedChange={(checked) => {
+                              const pageIds = paginatedAttendees.map((m) => m.id);
+                              if (checked) {
+                                setSelectedAttendeeIds((prev) => Array.from(new Set([...prev, ...pageIds])));
+                              } else {
+                                setSelectedAttendeeIds((prev) => prev.filter((id) => !pageIds.includes(id)));
+                              }
+                            }}
+                          />
+                        </TableHead>
                         <TableHead className="font-semibold text-xs uppercase tracking-wider text-muted-foreground">Attendee Name</TableHead>
                         <TableHead className="font-semibold text-xs uppercase tracking-wider text-muted-foreground">Phone</TableHead>
                         <TableHead className="font-semibold text-xs uppercase tracking-wider text-muted-foreground">Invited By</TableHead>
@@ -1339,6 +1471,17 @@ const ChurchAdminDashboard = () => {
                     <TableBody>
                       {paginatedAttendees.map((m) => (
                         <TableRow key={m.id} className="hover:bg-zinc-900/50 border-b border-border/40">
+                          <TableCell className="text-center">
+                            <Checkbox
+                              aria-label={`Select ${m.full_name}`}
+                              checked={selectedAttendeeIds.includes(m.id)}
+                              onCheckedChange={(checked) => {
+                                setSelectedAttendeeIds((prev) =>
+                                  checked ? [...prev, m.id] : prev.filter((id) => id !== m.id)
+                                );
+                              }}
+                            />
+                          </TableCell>
                           <TableCell className="font-semibold text-foreground text-sm">{m.full_name}</TableCell>
                           <TableCell className="text-sm text-foreground font-mono">{m.phone || "—"}</TableCell>
                           <TableCell className="text-sm text-muted-foreground">{formatInvitedByLabel((m.inviters as any)?.full_name)}</TableCell>
@@ -1350,19 +1493,24 @@ const ChurchAdminDashboard = () => {
                           </TableCell>
                           <TableCell className="text-center">
                             <div className="flex items-center justify-center gap-1.5">
-                              <Button size="sm" variant="ghost" onClick={() => setEditingAttendee({ ...m, inviter_id: m.inviter_id || "none" })} className="hover:text-gold rounded-lg">
+                              <Button size="sm" variant="ghost" aria-label={`Edit ${m.full_name}`} onClick={() => setEditingAttendee({ ...m, inviter_id: m.inviter_id || "none" })} className="hover:text-gold rounded-lg">
                                 <Pencil className="h-4 w-4" />
                               </Button>
-                              <Button size="sm" variant="ghost" onClick={() => handleDeleteAttendee(m.id)} className="hover:text-red-400 rounded-lg">
+                              <Button size="sm" variant="ghost" aria-label={`Delete ${m.full_name}`} onClick={() => handleDeleteAttendee(m.id)} className="hover:text-red-400 rounded-lg">
                                 <Trash2 className="h-4 w-4 text-red-400" />
                               </Button>
                               <Button
                                 size="sm"
                                 variant={m.confirmed ? "outline" : "default"}
+                                aria-label={m.confirmed ? `Unconfirm ${m.full_name}` : `Confirm ${m.full_name}`}
                                 onClick={() => handleConfirm(m.id, m.confirmed)}
-                                className={!m.confirmed ? "bg-gradient-gold text-navy font-bold rounded-xl text-xs px-3" : "rounded-xl text-xs"}
+                                className={
+                                  !m.confirmed
+                                    ? "bg-gradient-gold text-navy font-bold rounded-xl text-xs px-3"
+                                    : "rounded-xl text-xs border-amber-500/40 text-amber-300 hover:bg-amber-500/10"
+                                }
                               >
-                                {m.confirmed ? "Undo" : "Confirm"}
+                                {m.confirmed ? "Unconfirm" : "Confirm"}
                               </Button>
                             </div>
                           </TableCell>
@@ -1371,7 +1519,7 @@ const ChurchAdminDashboard = () => {
 
                       {filteredAttendees.length === 0 && (
                         <TableRow>
-                          <TableCell colSpan={6} className="text-center py-12 text-muted-foreground">
+                          <TableCell colSpan={7} className="text-center py-12 text-muted-foreground">
                             No attendee records match your query.
                           </TableCell>
                         </TableRow>
