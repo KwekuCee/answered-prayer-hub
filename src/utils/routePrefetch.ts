@@ -10,6 +10,8 @@ let directoryWarmed = false;
 
 const ROUTE_PREFETCHERS: Record<string, () => Promise<unknown>> = {
   "/register": () => import("@/pages/Register"),
+  "/online-attendance": () => import("@/pages/Register"),
+  "/register/online-attendance": () => import("@/pages/Register"),
   "/shop": () => import("@/pages/Shop"),
   "/resources": () => import("@/pages/Resources"),
   "/live": () => import("@/pages/LiveStream"),

@@ -178,31 +178,58 @@ export type Database = {
       }
       live_participants: {
         Row: {
+          access_code: string | null
           contact: string | null
+          created_at: string
           id: string
           joined_at: string
+          last_seen_at: string
           location: string | null
           name: string | null
+          notes: string | null
+          online_registrant_id: string | null
+          platform: string
           program_id: string | null
+          social_handle: string | null
+          social_platform: string | null
+          source_type: string
           viewer_key: string | null
         }
         ComputedFields: never
         Insert: {
+          access_code?: string | null
           contact?: string | null
+          created_at?: string
           id?: string
           joined_at?: string
+          last_seen_at?: string
           location?: string | null
           name?: string | null
+          notes?: string | null
+          online_registrant_id?: string | null
+          platform?: string
           program_id?: string | null
+          social_handle?: string | null
+          social_platform?: string | null
+          source_type?: string
           viewer_key?: string | null
         }
         Update: {
+          access_code?: string | null
           contact?: string | null
+          created_at?: string
           id?: string
           joined_at?: string
+          last_seen_at?: string
           location?: string | null
           name?: string | null
+          notes?: string | null
+          online_registrant_id?: string | null
+          platform?: string
           program_id?: string | null
+          social_handle?: string | null
+          social_platform?: string | null
+          source_type?: string
           viewer_key?: string | null
         }
         Relationships: [
@@ -211,6 +238,13 @@ export type Database = {
             columns: ["program_id"]
             isOneToOne: false
             referencedRelation: "programs"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "live_participants_online_registrant_id_fkey"
+            columns: ["online_registrant_id"]
+            isOneToOne: false
+            referencedRelation: "online_registrants"
             referencedColumns: ["id"]
           },
         ]
@@ -366,6 +400,90 @@ export type Database = {
             columns: ["inviter_id"]
             isOneToOne: false
             referencedRelation: "inviters"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      online_registrants: {
+        Row: {
+          access_code: string
+          attended: boolean
+          confirmed: boolean
+          connected_at: string | null
+          connected_platform: string | null
+          connection_count: number
+          created_at: string
+          email: string
+          full_name: string
+          id: string
+          last_seen_at: string | null
+          latitude: number | null
+          longitude: number | null
+          phone: string
+          place_id: string | null
+          prayer_expectation: string | null
+          preferred_stream_platform: string
+          program_id: string | null
+          residential_address: string
+          social_handle: string
+          social_platform: string
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          access_code: string
+          attended?: boolean
+          confirmed?: boolean
+          connected_at?: string | null
+          connected_platform?: string | null
+          connection_count?: number
+          created_at?: string
+          email: string
+          full_name: string
+          id?: string
+          last_seen_at?: string | null
+          latitude?: number | null
+          longitude?: number | null
+          phone: string
+          place_id?: string | null
+          prayer_expectation?: string | null
+          preferred_stream_platform?: string
+          program_id?: string | null
+          residential_address: string
+          social_handle: string
+          social_platform: string
+          updated_at?: string
+        }
+        Update: {
+          access_code?: string
+          attended?: boolean
+          confirmed?: boolean
+          connected_at?: string | null
+          connected_platform?: string | null
+          connection_count?: number
+          created_at?: string
+          email?: string
+          full_name?: string
+          id?: string
+          last_seen_at?: string | null
+          latitude?: number | null
+          longitude?: number | null
+          phone?: string
+          place_id?: string | null
+          prayer_expectation?: string | null
+          preferred_stream_platform?: string
+          program_id?: string | null
+          residential_address?: string
+          social_handle?: string
+          social_platform?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "online_registrants_program_id_fkey"
+            columns: ["program_id"]
+            isOneToOne: false
+            referencedRelation: "programs"
             referencedColumns: ["id"]
           },
         ]
@@ -657,6 +775,45 @@ export type Database = {
         }[]
       }
       public_member_count: { Args: Record<PropertyKey, never>; Returns: number }
+      record_platform_stream_participant: {
+        Args: {
+          p_access_code?: string | null
+          p_contact?: string | null
+          p_location?: string | null
+          p_name: string
+          p_notes?: string | null
+          p_platform?: string
+          p_social_handle?: string | null
+          p_source_type?: string
+          p_viewer_key?: string | null
+        }
+        Returns: string
+      }
+      register_online_participant: {
+        Args: {
+          p_email: string
+          p_full_name: string
+          p_latitude?: number | null
+          p_longitude?: number | null
+          p_phone: string
+          p_place_id?: string | null
+          p_prayer_expectation?: string | null
+          p_preferred_stream_platform?: string
+          p_residential_address: string
+          p_social_handle: string
+          p_social_platform: string
+        }
+        Returns: Json
+      }
+      verify_online_access_code: {
+        Args: {
+          p_access_code: string
+          p_location?: string | null
+          p_platform?: string
+          p_viewer_key?: string | null
+        }
+        Returns: Json
+      }
     }
     Enums: {
       app_role: "super_admin" | "church_admin"

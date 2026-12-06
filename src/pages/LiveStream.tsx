@@ -1,16 +1,17 @@
 import { useState, useEffect, useRef } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { supabase } from "@/integrations/supabase/client";
+import { rawSupabase, supabase } from "@/integrations/supabase/client";
 import { submitWithBackgroundSync } from "@/integrations/supabase/offlineSubmit";
 import Navbar from "@/components/Navbar";
 import WorshipLoader from "@/components/WorshipLoader";
-import { Loader2, Users, Send, MessageCircle, MapPin, X, HelpCircle, BarChart2 } from "lucide-react";
+import { Loader2, Users, Send, MessageCircle, MapPin, X, HelpCircle, BarChart2, KeyRound, CheckCircle2, Globe } from "lucide-react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Link } from "react-router-dom";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Link, useLocation } from "react-router-dom";
 import { toast } from "sonner";
 import {
   mergeChatMessages,
@@ -18,7 +19,25 @@ import {
   upsertChatMessage,
   type LiveChatMessage,
 } from "@/utils/liveChat";
+import {
+  STREAM_PLATFORMS,
+  extractPlatformFromSearch,
+  isValidKswAccessCode,
+  normalizeKswAccessCode,
+} from "@/utils/onlineAttendance";
+
+interface VerifiedOnlineViewer {
+  full_name: string;
+  access_code?: string;
+  social_platform?: string;
+  social_handle?: string;
+  connected_platform: string;
+  residential_address?: string;
+}
+
 const LiveStream = () => {
+    const routerLocation = useLocation();
+    const detectedUrlPlatform = extractPlatformFromSearch(routerLocation.search);
     const { data: liveStreamSettings, isLoading } = useQuery({
         queryKey: ["live-stream-settings"],
         queryFn: async () => {
@@ -56,21 +75,50 @@ const LiveStream = () => {
         sessionIdRef.current = sid;
     }
 
-    // Modal state for forcing users to enter details before watching
+    // Modal state for KSW code verification & platform link attendance check-in
     const [showOnboarding, setShowOnboarding] = useState(false);
-    const [onboardingForm, setOnboardingForm] = useState({
+    const [accessMode, setAccessMode] = useState<"code" | "platform_link">("code");
+    const [accessCodeInput, setAccessCodeInput] = useState(() => {
+        const params = new URLSearchParams(window.location.search);
+        const codeParam = params.get("code");
+        return codeParam ? normalizeKswAccessCode(codeParam) : (localStorage.getItem("liveAccessCode") || "");
+    });
+    const [streamPlatform, setStreamPlatform] = useState<string>(
+        () => detectedUrlPlatform || localStorage.getItem("liveStreamPlatform") || "Website",
+    );
+    const [platformGuestForm, setPlatformGuestForm] = useState({
         name: localStorage.getItem("chatName") || "",
-        contact: localStorage.getItem("chatContact") || ""
+        handle: "",
+        contact: localStorage.getItem("chatContact") || "",
+    });
+    const [verifiedViewer, setVerifiedViewer] = useState<VerifiedOnlineViewer | null>(() => {
+        try {
+            const raw = localStorage.getItem("liveVerifiedParticipant");
+            return raw ? (JSON.parse(raw) as VerifiedOnlineViewer) : null;
+        } catch {
+            return null;
+        }
     });
     const [onboardingLoading, setOnboardingLoading] = useState(false);
     const [userIpData, setUserIpData] = useState<{ ip?: string, city?: string, country_name?: string }>({});
 
-    // Check if user is allowed to watch
+    // Check if user is allowed to watch (KSW verified or switched code via ?code=)
     useEffect(() => {
-        if (!localStorage.getItem("liveStreamJoined")) {
-            setShowOnboarding(true);
+        const params = new URLSearchParams(routerLocation.search);
+        const urlCode = params.get("code");
+        const isAlreadyJoined = localStorage.getItem("liveStreamJoined") === "true" && localStorage.getItem("liveAccessVerified") === "true";
 
-            // Silently fetch IP-based location
+        if (urlCode) {
+            setAccessCodeInput(normalizeKswAccessCode(urlCode));
+            setAccessMode("code");
+            if (!isAlreadyJoined || localStorage.getItem("liveAccessCode") !== normalizeKswAccessCode(urlCode)) {
+                setShowOnboarding(true);
+            }
+        } else if (!isAlreadyJoined) {
+            setShowOnboarding(true);
+        }
+
+        if (!isAlreadyJoined || urlCode) {
             fetch('https://ipapi.co/json/')
                 .then(res => res.json())
                 .then(data => {
@@ -78,53 +126,117 @@ const LiveStream = () => {
                 })
                 .catch(err => console.debug("IP fetch failed", err));
         }
-    }, []);
+    }, [routerLocation.search]);
 
-    const handleJoinStream = async (e: React.FormEvent) => {
+    const handleVerifyAccessCode = async (e: React.FormEvent) => {
         e.preventDefault();
-        const name = onboardingForm.name.trim();
-        const contact = onboardingForm.contact.trim();
+        const normalizedCode = normalizeKswAccessCode(accessCodeInput);
+        if (!isValidKswAccessCode(normalizedCode)) {
+            toast.error("Please enter your 4-digit KSW access code (e.g. KSW4829).");
+            return;
+        }
 
-        if (!name || !contact) {
-            toast.error("Please provide both Name and Contact details.");
+        setOnboardingLoading(true);
+        try {
+            const detectedLocation = userIpData.city && userIpData.country_name
+                ? `${userIpData.city}, ${userIpData.country_name}`
+                : null;
+
+            const { data, error } = await (rawSupabase as any).rpc("verify_online_access_code", {
+                p_access_code: normalizedCode,
+                p_viewer_key: sessionIdRef.current,
+                p_platform: streamPlatform || "Website",
+                p_location: detectedLocation,
+            });
+
+            if (error) {
+                throw new Error(error.message || "Invalid access code. Please check your confirmation email.");
+            }
+
+            const result = (data || {}) as VerifiedOnlineViewer;
+            const viewerName = (result.full_name || "Online Participant").trim();
+            const viewerProfile: VerifiedOnlineViewer = {
+                full_name: viewerName,
+                access_code: result.access_code || normalizedCode,
+                social_platform: result.social_platform,
+                social_handle: result.social_handle,
+                connected_platform: result.connected_platform || streamPlatform || "Website",
+                residential_address: result.residential_address,
+            };
+
+            localStorage.setItem("chatName", viewerName);
+            localStorage.setItem("liveAccessCode", viewerProfile.access_code || normalizedCode);
+            localStorage.setItem("liveStreamPlatform", viewerProfile.connected_platform);
+            localStorage.setItem("liveAccessVerified", "true");
+            localStorage.setItem("liveStreamJoined", "true");
+            localStorage.setItem("liveVerifiedParticipant", JSON.stringify(viewerProfile));
+
+            setVerifiedViewer(viewerProfile);
+            setUserName(viewerName);
+            setShowOnboarding(false);
+            toast.success(`Welcome, ${viewerName}! Your attendance (${viewerProfile.access_code}) is recorded.`);
+        } catch (err: unknown) {
+            const message = err instanceof Error ? err.message : "Could not verify access code.";
+            toast.error(message);
+        } finally {
+            setOnboardingLoading(false);
+        }
+    };
+
+    const handleJoinViaPlatformLink = async (e: React.FormEvent) => {
+        e.preventDefault();
+        const name = platformGuestForm.name.trim();
+        const handle = platformGuestForm.handle.trim();
+        const contact = platformGuestForm.contact.trim();
+
+        if (!name) {
+            toast.error("Please provide your full name to check in.");
             return;
         }
 
         setOnboardingLoading(true);
         try {
             const finalLocation = userIpData.city && userIpData.country_name
-                ? `${userIpData.city}, ${userIpData.country_name} (${userIpData.ip || ''})`
-                : "Unknown Location";
+                ? `${userIpData.city}, ${userIpData.country_name}`
+                : null;
 
-            const payload = {
-                viewer_key: sessionIdRef.current,
-                name: name,
-                contact: contact,
-                location: finalLocation
-            };
-
-            const syncResult = await submitWithBackgroundSync({
-                formType: 'live_participant',
-                label: 'Live Attendance Check-in',
-                operation: 'upsert',
-                target: 'live_participants',
-                onConflict: 'viewer_key',
-                payload,
+            const { error } = await (rawSupabase as any).rpc("record_platform_stream_participant", {
+                p_name: name,
+                p_platform: streamPlatform || "Website",
+                p_contact: contact || null,
+                p_social_handle: handle || null,
+                p_location: finalLocation,
+                p_viewer_key: sessionIdRef.current,
+                p_access_code: null,
+                p_source_type: "platform_link",
+                p_notes: `Checked in via ${streamPlatform} stream link`,
             });
 
+            if (error) {
+                throw new Error(error.message || "Failed to check in.");
+            }
+
+            const viewerProfile: VerifiedOnlineViewer = {
+                full_name: name,
+                social_platform: streamPlatform,
+                social_handle: handle || undefined,
+                connected_platform: streamPlatform || "Website",
+            };
+
             localStorage.setItem("chatName", name);
-            localStorage.setItem("chatContact", contact);
+            if (contact) localStorage.setItem("chatContact", contact);
+            localStorage.setItem("liveStreamPlatform", streamPlatform || "Website");
+            localStorage.setItem("liveAccessVerified", "true");
             localStorage.setItem("liveStreamJoined", "true");
+            localStorage.setItem("liveVerifiedParticipant", JSON.stringify(viewerProfile));
+
+            setVerifiedViewer(viewerProfile);
             setUserName(name);
             setShowOnboarding(false);
-            toast.success(
-                syncResult.status === "queued"
-                    ? "Attendance queued for sync! Welcome to the live stream."
-                    : "Welcome to the live stream!"
-            );
-        } catch (err: any) {
-            toast.error("Failed to join. Please try again.");
-            console.error(err);
+            toast.success(`Welcome, ${name}! Connected via ${streamPlatform}.`);
+        } catch (err: unknown) {
+            const msg = err instanceof Error ? err.message : "Failed to join. Please try again.";
+            toast.error(msg);
         } finally {
             setOnboardingLoading(false);
         }
@@ -500,11 +612,34 @@ const LiveStream = () => {
                                     </div>
                                 </div>
                             </div>
-                            <div className="p-4 bg-background/50 rounded-lg border border-border/20">
+                            <div className="p-4 bg-background/50 rounded-lg border border-border/20 space-y-3">
                                 <p className="text-sm md:text-base text-foreground/80 font-body">
                                     Join us in fellowship and prayer from anywhere in the world. Experience the undeniable power of God at work.
                                     Feel free to share your prayer requests below or engage with the community in the live chat!
                                 </p>
+                                {verifiedViewer && (
+                                    <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-border/30 text-xs">
+                                        <div className="flex flex-wrap items-center gap-2 text-emerald-400 font-semibold">
+                                            <CheckCircle2 className="w-4 h-4 shrink-0" />
+                                            <span>
+                                                Attending as <strong className="text-foreground">{verifiedViewer.full_name}</strong>
+                                                {verifiedViewer.access_code ? ` (${verifiedViewer.access_code})` : ""}
+                                            </span>
+                                            <span className="px-2 py-0.5 rounded-full bg-gold/15 border border-gold/30 text-gold font-mono text-[11px]">
+                                                {verifiedViewer.connected_platform}
+                                            </span>
+                                        </div>
+                                        <Button
+                                            type="button"
+                                            size="sm"
+                                            variant="ghost"
+                                            onClick={() => setShowOnboarding(true)}
+                                            className="h-7 px-2.5 text-xs text-muted-foreground hover:text-gold"
+                                        >
+                                            Switch Code / Platform
+                                        </Button>
+                                    </div>
+                                )}
                             </div>
                         </div>
                     </div>
@@ -704,56 +839,166 @@ const LiveStream = () => {
                 </div>
             </main>
 
-            {/* Pre-watch Onboarding Modal */}
+            {/* Pre-watch KSW Access Code & Platform Link Onboarding Modal */}
             <Dialog open={showOnboarding} onOpenChange={() => { }}>
-                <DialogContent className="sm:max-w-[425px] [&>button]:hidden bg-card border-gold/20 shadow-2xl">
+                <DialogContent className="sm:max-w-[460px] [&>button]:hidden bg-card border-gold/25 shadow-2xl">
                     <Link to="/" className="absolute right-4 top-4 rounded-sm opacity-70 transition-opacity hover:opacity-100 z-50 text-foreground hover:bg-muted p-1 border border-border/50">
                         <X className="h-4 w-4" />
                         <span className="sr-only">Close and return to Homepage</span>
                     </Link>
-                    <DialogHeader className="text-center pt-4">
-                        <DialogTitle className="font-display text-2xl mb-2 text-foreground">Welcome to Live Service</DialogTitle>
-                        <DialogDescription className="text-base text-foreground/80">
-                            Please sign the digital attendance board to watch and participate in today's service!
+                    <DialogHeader className="text-center pt-3">
+                        <div className="mx-auto mb-2 w-12 h-12 rounded-2xl bg-gold/15 border border-gold/30 flex items-center justify-center text-gold">
+                            <KeyRound className="w-6 h-6" />
+                        </div>
+                        <DialogTitle className="font-display text-2xl text-foreground">Live Broadcast Check-In</DialogTitle>
+                        <DialogDescription className="text-sm text-foreground/80">
+                            Enter your <strong className="text-gold">KSW</strong> access code from your registration email to record your attendance and watch live.
                         </DialogDescription>
                     </DialogHeader>
-                    <form onSubmit={handleJoinStream} className="space-y-6 pt-4">
-                        <div className="space-y-4">
+
+                    <div className="grid grid-cols-2 gap-1.5 rounded-xl bg-background/70 p-1 border border-border/60">
+                        <button
+                            type="button"
+                            onClick={() => setAccessMode("code")}
+                            className={`py-2 px-3 rounded-lg text-xs font-semibold transition-all ${accessMode === "code" ? "bg-gradient-gold text-navy shadow-sm" : "text-muted-foreground hover:text-foreground"}`}
+                        >
+                            KSW Access Code
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => setAccessMode("platform_link")}
+                            className={`py-2 px-3 rounded-lg text-xs font-semibold transition-all ${accessMode === "platform_link" ? "bg-gradient-gold text-navy shadow-sm" : "text-muted-foreground hover:text-foreground"}`}
+                        >
+                            Platform Link Viewer
+                        </button>
+                    </div>
+
+                    {accessMode === "code" ? (
+                        <form onSubmit={handleVerifyAccessCode} className="space-y-4 pt-1">
                             <div className="space-y-2">
-                                <Label htmlFor="name" className="text-sm font-semibold text-foreground/90">Full Name <span className="text-red-500">*</span></Label>
+                                <Label htmlFor="ksw-access-code" className="text-sm font-semibold text-foreground/90">
+                                    KSW 4-Digit Code <span className="text-red-500">*</span>
+                                </Label>
                                 <Input
-                                    id="name"
-                                    placeholder="Enter your full name"
-                                    value={onboardingForm.name}
-                                    onChange={(e) => setOnboardingForm({ ...onboardingForm, name: e.target.value })}
+                                    id="ksw-access-code"
+                                    placeholder="e.g. KSW4829"
+                                    value={accessCodeInput}
+                                    onChange={(e) => setAccessCodeInput(e.target.value.toUpperCase())}
                                     required
-                                    className="bg-background border-border h-11"
+                                    maxLength={10}
+                                    className="bg-background border-gold/40 h-12 text-center font-mono text-lg tracking-[0.2em] uppercase focus-visible:ring-gold"
                                 />
                             </div>
+
                             <div className="space-y-2">
-                                <Label htmlFor="contact" className="text-sm font-semibold text-foreground/90">Phone number or Email <span className="text-red-500">*</span></Label>
-                                <Input
-                                    id="contact"
-                                    placeholder="e.g. +2348000000000"
-                                    value={onboardingForm.contact}
-                                    onChange={(e) => setOnboardingForm({ ...onboardingForm, contact: e.target.value })}
-                                    required
-                                    className="bg-background border-border h-11"
-                                />
+                                <Label htmlFor="live-stream-platform" className="text-sm font-semibold text-foreground/90 flex items-center gap-1.5">
+                                    <Globe className="w-4 h-4 text-gold" /> Watching From Platform
+                                </Label>
+                                <Select value={streamPlatform} onValueChange={setStreamPlatform}>
+                                    <SelectTrigger id="live-stream-platform" className="bg-background border-border h-11">
+                                        <SelectValue placeholder="Select platform" />
+                                    </SelectTrigger>
+                                    <SelectContent className="bg-zinc-950 border-gold/30">
+                                        {STREAM_PLATFORMS.map((platform) => (
+                                            <SelectItem key={platform} value={platform}>
+                                                {platform}
+                                            </SelectItem>
+                                        ))}
+                                    </SelectContent>
+                                </Select>
                             </div>
-                            <div className="bg-navy-light/40 border border-gold/10 rounded-lg p-3 flex items-start gap-3 mt-4">
-                                <MapPin className="w-5 h-5 text-gold shrink-0 mt-0.5" />
-                                <p className="text-xs text-muted-foreground leading-relaxed">
-                                    For security and analytics, your approximate location ({userIpData.city || 'detecting...'}) will be recorded.
+
+                            <div className="bg-navy-light/40 border border-gold/15 rounded-lg p-3 flex items-start gap-2.5 text-xs text-muted-foreground">
+                                <MapPin className="w-4 h-4 text-gold shrink-0 mt-0.5" />
+                                <span>
+                                    Your registered name and details are retrieved automatically once your code is verified.
+                                    {userIpData.city ? ` Detected region: ${userIpData.city}.` : ""}
+                                </span>
+                            </div>
+
+                            <DialogFooter className="flex-col sm:flex-col gap-2.5">
+                                <Button type="submit" disabled={onboardingLoading} className="w-full bg-gradient-gold text-navy font-bold shadow-gold text-base h-11">
+                                    {onboardingLoading ? <Loader2 className="w-5 h-5 animate-spin mx-auto" /> : "Verify Code & Watch Live"}
+                                </Button>
+                                <p className="text-center text-xs text-muted-foreground">
+                                    Need an access code?{" "}
+                                    <Link to="/online-attendance" className="text-gold font-semibold hover:underline">
+                                        Register for Online Attendance &rarr;
+                                    </Link>
                                 </p>
+                            </DialogFooter>
+                        </form>
+                    ) : (
+                        <form onSubmit={handleJoinViaPlatformLink} className="space-y-4 pt-1">
+                            <div className="space-y-2">
+                                <Label htmlFor="link-stream-platform" className="text-sm font-semibold text-foreground/90">
+                                    Streaming Platform Link <span className="text-red-500">*</span>
+                                </Label>
+                                <Select value={streamPlatform} onValueChange={setStreamPlatform}>
+                                    <SelectTrigger id="link-stream-platform" className="bg-background border-border h-11">
+                                        <SelectValue placeholder="Select streaming platform" />
+                                    </SelectTrigger>
+                                    <SelectContent className="bg-zinc-950 border-gold/30">
+                                        {STREAM_PLATFORMS.map((platform) => (
+                                            <SelectItem key={platform} value={platform}>
+                                                {platform}
+                                            </SelectItem>
+                                        ))}
+                                    </SelectContent>
+                                </Select>
                             </div>
-                        </div>
-                        <DialogFooter className="sm:justify-stretch">
-                            <Button type="submit" disabled={onboardingLoading} className="w-full bg-gradient-gold text-accent-foreground font-bold shadow-gold text-base h-11">
-                                {onboardingLoading ? <Loader2 className="w-5 h-5 animate-spin mx-auto" /> : "Watch Now"}
-                            </Button>
-                        </DialogFooter>
-                    </form>
+                            <div className="space-y-2">
+                                <Label htmlFor="platform-guest-name" className="text-sm font-semibold text-foreground/90">
+                                    Full Name <span className="text-red-500">*</span>
+                                </Label>
+                                <Input
+                                    id="platform-guest-name"
+                                    placeholder="Enter your full name"
+                                    value={platformGuestForm.name}
+                                    onChange={(e) => setPlatformGuestForm({ ...platformGuestForm, name: e.target.value })}
+                                    required
+                                    className="bg-background border-border h-11"
+                                />
+                            </div>
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                <div className="space-y-2">
+                                    <Label htmlFor="platform-guest-handle" className="text-xs font-semibold text-foreground/90">
+                                        Social Handle (Optional)
+                                    </Label>
+                                    <Input
+                                        id="platform-guest-handle"
+                                        placeholder="@username"
+                                        value={platformGuestForm.handle}
+                                        onChange={(e) => setPlatformGuestForm({ ...platformGuestForm, handle: e.target.value })}
+                                        className="bg-background border-border h-10"
+                                    />
+                                </div>
+                                <div className="space-y-2">
+                                    <Label htmlFor="platform-guest-contact" className="text-xs font-semibold text-foreground/90">
+                                        Phone or Email (Optional)
+                                    </Label>
+                                    <Input
+                                        id="platform-guest-contact"
+                                        placeholder="+233... or email"
+                                        value={platformGuestForm.contact}
+                                        onChange={(e) => setPlatformGuestForm({ ...platformGuestForm, contact: e.target.value })}
+                                        className="bg-background border-border h-10"
+                                    />
+                                </div>
+                            </div>
+                            <DialogFooter className="flex-col sm:flex-col gap-2.5">
+                                <Button type="submit" disabled={onboardingLoading} className="w-full bg-gradient-gold text-navy font-bold shadow-gold text-base h-11">
+                                    {onboardingLoading ? <Loader2 className="w-5 h-5 animate-spin mx-auto" /> : "Record Connection & Watch"}
+                                </Button>
+                                <p className="text-center text-xs text-muted-foreground">
+                                    Want your official KSW code?{" "}
+                                    <Link to="/online-attendance" className="text-gold font-semibold hover:underline">
+                                        Register here
+                                    </Link>
+                                </p>
+                            </DialogFooter>
+                        </form>
+                    )}
                 </DialogContent>
             </Dialog>
         </div>

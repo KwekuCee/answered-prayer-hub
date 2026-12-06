@@ -17,7 +17,7 @@ import { toast } from "sonner";
 import {
   LayoutDashboard, Church, Shield, UserCheck, Users, Trophy, Download,
   LogOut, Menu, X, TrendingUp, Target, Medal, Pencil, Trash2, Activity, MapPin, MessageCircle, Eye, Mail, Bus, Calendar, Heart, PlusCircle, Search, ChevronLeft, ChevronRight, Video, CheckCircle2, ShieldAlert, FileText, Check,
-  History, Clock, ShoppingBag, EyeOff, Lock, LockOpen, Phone,
+  History, Clock, ShoppingBag, EyeOff, Lock, LockOpen, Phone, Globe, Wifi, Copy, ExternalLink,
 } from "lucide-react";
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, Cell, LineChart, Line, PieChart, Pie, Legend } from "recharts";
 import logo from "@/assets/logo.webp";
@@ -41,6 +41,17 @@ import {
   resolveAttendeeChurchChange,
   verifyAttendeeUpdateResult,
 } from "@/utils/superAdminAttendeeEdit";
+import {
+  STREAM_PLATFORMS,
+  summarizeOnlineAttendance,
+  prepareOnlineRegistrantsExportRows,
+  preparePlatformParticipantsExportRows,
+  buildGoogleMapsPinUrl,
+  normalizeStreamPlatform,
+  formatCoordinatesLabel,
+  type OnlineRegistrantRecord,
+  type LivePlatformParticipantRecord,
+} from "@/utils/onlineAttendance";
 import { chunkArray, fetchAllPaginated } from "@/utils/supabasePagination";
 import type { Tables } from "@/integrations/supabase/types";
 import WorshipLoader from "@/components/WorshipLoader";
@@ -131,6 +142,31 @@ const SuperAdminDashboard = () => {
   const [emailBody, setEmailBody] = useState("");
   const [emailRecipients, setEmailRecipients] = useState<string[]>([]);
   const [isSendingEmail, setIsSendingEmail] = useState(false);
+
+  // Online Attendance & Cross-Platform Streaming states
+  const [onlineSearch, setOnlineSearch] = useState("");
+  const [onlineStatusFilter, setOnlineStatusFilter] = useState<"all" | "attended" | "awaiting">("all");
+  const [onlinePlatformFilter, setOnlinePlatformFilter] = useState<string>("all");
+  const [onlinePage, setOnlinePage] = useState(1);
+  const onlineItemsPerPage = 12;
+  const [participantPlatformFilter, setParticipantPlatformFilter] = useState<string>("all");
+  const [participantSearch, setParticipantSearch] = useState("");
+  const [viewingOnlineRegistrant, setViewingOnlineRegistrant] = useState<OnlineRegistrantRecord | null>(null);
+  const [isRecordingPlatformParticipant, setIsRecordingPlatformParticipant] = useState(false);
+  const [savingPlatformParticipant, setSavingPlatformParticipant] = useState(false);
+  const [newPlatformParticipant, setNewPlatformParticipant] = useState({
+    name: "",
+    platform: "YouTube",
+    social_handle: "",
+    contact: "",
+    location: "",
+    notes: "",
+  });
+  const [deletingOnlineTarget, setDeletingOnlineTarget] = useState<{
+    type: "registrant" | "participant";
+    id: string;
+    label: string;
+  } | null>(null);
 
   useEffect(() => {
     const checkAuth = async () => {
@@ -280,6 +316,26 @@ const SuperAdminDashboard = () => {
             .range(from, to),
         { pageSize: 1000 },
       ),
+  });
+
+  const { data: onlineRegistrants = [] } = useQuery({
+    queryKey: ["online-registrants"],
+    queryFn: async (): Promise<OnlineRegistrantRecord[]> => {
+      try {
+        return await fetchAllPaginated<OnlineRegistrantRecord>(
+          async (from, to) =>
+            await supabase
+              .from("online_registrants")
+              .select("*", { count: "exact" })
+              .order("created_at", { ascending: false })
+              .range(from, to),
+          { pageSize: 1000 },
+        );
+      } catch (err) {
+        console.warn("Online registrants query note:", err);
+        return [];
+      }
+    },
   });
 
   const { data: testimonials = [] } = useQuery({
@@ -631,6 +687,67 @@ const SuperAdminDashboard = () => {
     if (dashboardProgramId === "all") return attendees;
     return attendees.filter(a => a.program_id === dashboardProgramId);
   }, [attendees, dashboardProgramId]);
+
+  const programOnlineRegistrants = useMemo(() => {
+    if (dashboardProgramId === "all") return onlineRegistrants;
+    return onlineRegistrants.filter((r) => r.program_id === dashboardProgramId || !r.program_id);
+  }, [onlineRegistrants, dashboardProgramId]);
+
+  const typedLiveParticipants = liveParticipants as unknown as LivePlatformParticipantRecord[];
+
+  const onlineSummary = useMemo(
+    () => summarizeOnlineAttendance(programOnlineRegistrants, typedLiveParticipants),
+    [programOnlineRegistrants, typedLiveParticipants],
+  );
+
+  const filteredOnlineRegistrants = useMemo(() => {
+    const q = onlineSearch.trim().toLowerCase();
+    return programOnlineRegistrants.filter((r) => {
+      const matchesSearch =
+        !q ||
+        r.full_name.toLowerCase().includes(q) ||
+        r.email.toLowerCase().includes(q) ||
+        r.phone.toLowerCase().includes(q) ||
+        r.access_code.toLowerCase().includes(q) ||
+        r.social_handle.toLowerCase().includes(q) ||
+        r.residential_address.toLowerCase().includes(q);
+
+      const matchesStatus =
+        onlineStatusFilter === "all" ||
+        (onlineStatusFilter === "attended" && r.attended) ||
+        (onlineStatusFilter === "awaiting" && !r.attended);
+
+      const plat = normalizeStreamPlatform(
+        r.connected_platform || r.preferred_stream_platform || r.social_platform,
+      );
+      const matchesPlatform = onlinePlatformFilter === "all" || plat === onlinePlatformFilter;
+
+      return matchesSearch && matchesStatus && matchesPlatform;
+    });
+  }, [programOnlineRegistrants, onlineSearch, onlineStatusFilter, onlinePlatformFilter]);
+
+  const paginatedOnlineRegistrants = useMemo(() => {
+    const start = (onlinePage - 1) * onlineItemsPerPage;
+    return filteredOnlineRegistrants.slice(start, start + onlineItemsPerPage);
+  }, [filteredOnlineRegistrants, onlinePage]);
+
+  const onlineTotalPages = Math.ceil(filteredOnlineRegistrants.length / onlineItemsPerPage);
+
+  const filteredPlatformParticipants = useMemo(() => {
+    const q = participantSearch.trim().toLowerCase();
+    return typedLiveParticipants.filter((p) => {
+      const plat = normalizeStreamPlatform(p.platform || p.social_platform || "Website");
+      const matchesPlat = participantPlatformFilter === "all" || plat === participantPlatformFilter;
+      const matchesSearch =
+        !q ||
+        (p.name || "").toLowerCase().includes(q) ||
+        (p.social_handle || "").toLowerCase().includes(q) ||
+        (p.access_code || "").toLowerCase().includes(q) ||
+        (p.contact || "").toLowerCase().includes(q) ||
+        (p.location || "").toLowerCase().includes(q);
+      return matchesPlat && matchesSearch;
+    });
+  }, [typedLiveParticipants, participantPlatformFilter, participantSearch]);
 
   const filteredAttendees = useMemo(() => {
     return programAttendees.filter((m) => {
@@ -1296,6 +1413,114 @@ const SuperAdminDashboard = () => {
     setEmailRecipients([]);
   };
 
+  const handleToggleOnlineAttended = async (reg: OnlineRegistrantRecord) => {
+    const nextAttended = !reg.attended;
+    const nowIso = new Date().toISOString();
+    const { error } = await supabase
+      .from("online_registrants")
+      .update({
+        attended: nextAttended,
+        connected_at: nextAttended ? (reg.connected_at || nowIso) : null,
+        connected_platform: nextAttended
+          ? reg.connected_platform || reg.preferred_stream_platform || "Website"
+          : null,
+        last_seen_at: nextAttended ? nowIso : null,
+      })
+      .eq("id", reg.id);
+
+    if (error) {
+      toast.error("Failed to update online attendance status.");
+      return;
+    }
+
+    toast.success(
+      nextAttended
+        ? `${reg.full_name} marked as attended (${reg.access_code}).`
+        : `${reg.full_name} reverted to awaiting live check-in.`,
+    );
+    setViewingOnlineRegistrant((current) =>
+      current?.id === reg.id ? { ...current, attended: nextAttended } : current,
+    );
+    queryClient.invalidateQueries({ queryKey: ["online-registrants"] });
+  };
+
+  const handleConfirmDeleteOnlineTarget = async () => {
+    if (!deletingOnlineTarget) return;
+    if (deletingOnlineTarget.type === "registrant") {
+      const { error } = await supabase
+        .from("online_registrants")
+        .delete()
+        .eq("id", deletingOnlineTarget.id);
+      if (error) {
+        toast.error("Failed to delete online registrant.");
+        return;
+      }
+      toast.success("Online registrant removed.");
+      if (viewingOnlineRegistrant?.id === deletingOnlineTarget.id) {
+        setViewingOnlineRegistrant(null);
+      }
+      queryClient.invalidateQueries({ queryKey: ["online-registrants"] });
+    } else {
+      const { error } = await supabase
+        .from("live_participants")
+        .delete()
+        .eq("id", deletingOnlineTarget.id);
+      if (error) {
+        toast.error("Failed to remove platform participant.");
+        return;
+      }
+      toast.success("Platform participant removed.");
+      queryClient.invalidateQueries({ queryKey: ["live-participants"] });
+    }
+    setDeletingOnlineTarget(null);
+  };
+
+  const handleCopyPlatformLink = async (platform: string) => {
+    const url = `${window.location.origin}/live?platform=${encodeURIComponent(platform.toLowerCase())}`;
+    try {
+      await navigator.clipboard.writeText(url);
+      toast.success(`${platform} tracking link copied!`);
+    } catch {
+      toast.info(`Share link: ${url}`);
+    }
+  };
+
+  const handleRecordPlatformParticipant = async () => {
+    if (!newPlatformParticipant.name.trim()) {
+      toast.error("Participant name is required.");
+      return;
+    }
+    setSavingPlatformParticipant(true);
+    try {
+      const { error } = await supabase.rpc("record_platform_stream_participant", {
+        p_name: newPlatformParticipant.name.trim(),
+        p_platform: newPlatformParticipant.platform,
+        p_social_handle: newPlatformParticipant.social_handle.trim() || null,
+        p_contact: newPlatformParticipant.contact.trim() || null,
+        p_location: newPlatformParticipant.location.trim() || null,
+        p_notes: newPlatformParticipant.notes.trim() || null,
+        p_source_type: "admin_manual",
+      });
+      if (error) throw error;
+      toast.success(`Participant recorded on ${newPlatformParticipant.platform}!`);
+      setNewPlatformParticipant({
+        name: "",
+        platform: "YouTube",
+        social_handle: "",
+        contact: "",
+        location: "",
+        notes: "",
+      });
+      setIsRecordingPlatformParticipant(false);
+      queryClient.invalidateQueries({ queryKey: ["live-participants"] });
+      queryClient.invalidateQueries({ queryKey: ["online-registrants"] });
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to record platform participant.");
+    } finally {
+      setSavingPlatformParticipant(false);
+    }
+  };
+
   const exportCSV = (data: Record<string, any>[], filename: string) => {
     if (!data.length) {
       toast.error("No data to export.");
@@ -1333,6 +1558,7 @@ const SuperAdminDashboard = () => {
     { id: "churches", label: "Manage Churches", icon: Church },
     { id: "inviters", label: "Manage Inviters", icon: UserCheck },
     { id: "attendees", label: "Manage Attendees", icon: Users },
+    { id: "online-attendance", label: "Online Attendance", icon: Globe },
     { id: "programs", label: "Program Seasons", icon: Calendar },
     { id: "bus", label: "Bus Services", icon: Bus },
     { id: "live-stream", label: "Live Broadcast", icon: Video },
@@ -1446,22 +1672,33 @@ const SuperAdminDashboard = () => {
           {activeTab === "overview" && (
             <div className="space-y-8 animate-fade-up">
               {/* Metrics Grid */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-4">
                 {[
-                  { label: "Total Registrations", value: totalAttendeesCount, icon: Users, sub: "Combined verified headcount" },
-                  { label: "Confirmed Attendance", value: totalConfirmed, icon: CheckCircle2, sub: "Verified & confirmed attendees" },
-                  { label: "External Partner Churches", value: churches.filter(c => c.is_external).length, icon: Church, sub: `${churches.length} total church centers` },
-                  { label: "VIP Dignitaries & Protocol", value: programAttendees.filter(m => m.category === "dignitary").length, icon: Trophy, sub: "Government, royal & clergy VIPs" },
+                  { label: "Total Registrations", value: totalAttendeesCount, icon: Users, sub: "Combined verified headcount", tab: "attendees" },
+                  { label: "Confirmed Attendance", value: totalConfirmed, icon: CheckCircle2, sub: "Verified & confirmed attendees", tab: "attendees" },
+                  {
+                    label: "Online Registered",
+                    value: onlineSummary.totalRegistered,
+                    icon: Globe,
+                    sub: `${onlineSummary.totalConfirmed} confirmed · ${onlineSummary.totalAttended} attended live`,
+                    tab: "online-attendance",
+                  },
+                  { label: "External Partner Churches", value: churches.filter(c => c.is_external).length, icon: Church, sub: `${churches.length} total church centers`, tab: "churches" },
+                  { label: "VIP Dignitaries & Protocol", value: programAttendees.filter(m => m.category === "dignitary").length, icon: Trophy, sub: "Government, royal & clergy VIPs", tab: "attendees" },
                 ].map((stat) => (
-                  <Card key={stat.label} className="bg-card/80 backdrop-blur-xl border-border/60 hover:border-gold/40 hover:shadow-gold/15 transition-all rounded-3xl p-6 group">
+                  <Card
+                    key={stat.label}
+                    onClick={() => setActiveTab(stat.tab)}
+                    className="bg-card/80 backdrop-blur-xl border-border/60 hover:border-gold/40 hover:shadow-gold/15 transition-all rounded-3xl p-5 group cursor-pointer"
+                  >
                     <CardContent className="p-0 space-y-3">
-                      <div className="flex items-center justify-between">
-                        <span className="text-xs text-muted-foreground font-body uppercase font-bold tracking-wider">{stat.label}</span>
-                        <div className="w-10 h-10 rounded-2xl bg-gold/10 border border-gold/20 flex items-center justify-center text-gold group-hover:scale-110 transition-transform">
-                          <stat.icon className="h-5 w-5" />
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] text-muted-foreground font-body uppercase font-bold tracking-wider">{stat.label}</span>
+                        <div className="w-9 h-9 rounded-2xl bg-gold/10 border border-gold/20 flex items-center justify-center text-gold group-hover:scale-110 transition-transform shrink-0">
+                          <stat.icon className="h-4 w-4" />
                         </div>
                       </div>
-                      <p className="text-3xl md:text-4xl font-display font-bold text-foreground">{stat.value.toLocaleString()}</p>
+                      <p className="text-3xl font-display font-bold text-foreground tabular-nums">{stat.value.toLocaleString()}</p>
                       <p className="text-xs text-muted-foreground font-body">{stat.sub}</p>
                     </CardContent>
                   </Card>
@@ -2037,6 +2274,419 @@ const SuperAdminDashboard = () => {
             </div>
           )}
 
+          {/* TAB 4B: ONLINE ATTENDANCE & STREAMING PLATFORMS */}
+          {activeTab === "online-attendance" && (
+            <div className="space-y-8 animate-fade-up">
+              {/* Online KPI Cards */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+                {[
+                  {
+                    label: "Total Online Registered",
+                    value: onlineSummary.totalRegistered,
+                    sub: `${onlineSummary.totalConfirmed} auto-confirmed`,
+                    icon: Globe,
+                  },
+                  {
+                    label: "Attended on Live Stream",
+                    value: onlineSummary.totalAttended,
+                    sub: "Verified with KSW access code",
+                    icon: CheckCircle2,
+                  },
+                  {
+                    label: "Awaiting Live Check-In",
+                    value: onlineSummary.pendingWatchCount,
+                    sub: "Confirmed & ready to join live",
+                    icon: Clock,
+                  },
+                  {
+                    label: "Platform Participants Logged",
+                    value: onlineSummary.totalStreamParticipants,
+                    sub: "KSW code + link & social streams",
+                    icon: Wifi,
+                  },
+                ].map((stat) => (
+                  <Card key={stat.label} className="bg-card/80 backdrop-blur-xl border-border/60 hover:border-gold/40 rounded-3xl p-6">
+                    <CardContent className="p-0 space-y-3">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs text-muted-foreground font-body uppercase font-bold tracking-wider">{stat.label}</span>
+                        <div className="w-10 h-10 rounded-2xl bg-gold/10 border border-gold/20 flex items-center justify-center text-gold">
+                          <stat.icon className="h-5 w-5" />
+                        </div>
+                      </div>
+                      <p className="text-3xl md:text-4xl font-display font-bold text-foreground tabular-nums">{stat.value.toLocaleString()}</p>
+                      <p className="text-xs text-muted-foreground font-body">{stat.sub}</p>
+                    </CardContent>
+                  </Card>
+                ))}
+              </div>
+
+              {/* Cross-Platform Tracking & Recording Card */}
+              <Card className="bg-card/80 backdrop-blur-xl border-gold/30 rounded-3xl p-6 shadow-xl space-y-5">
+                <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-border/40 pb-4">
+                  <div>
+                    <h3 className="font-display font-bold text-xl text-foreground flex items-center gap-2">
+                      <Wifi className="w-5 h-5 text-gold" /> Streaming Platform Links &amp; Connected Participants
+                    </h3>
+                    <p className="text-xs text-muted-foreground font-body">
+                      Track viewers joining via KSW codes or platform links across YouTube, Instagram, TikTok, Telegram, and Facebook.
+                    </p>
+                  </div>
+                  <Button
+                    onClick={() => setIsRecordingPlatformParticipant(true)}
+                    className="bg-gradient-gold text-navy font-bold rounded-2xl gap-2 shadow-gold h-10 px-4 shrink-0"
+                  >
+                    <PlusCircle className="h-4 w-4" /> Record Platform Participant
+                  </Button>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-7 gap-3">
+                  {onlineSummary.platformBreakdown.map((item) => (
+                    <div
+                      key={item.platform}
+                      className="rounded-2xl bg-zinc-900/90 border border-border/50 p-4 flex flex-col justify-between space-y-3"
+                    >
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-bold text-foreground">{item.platform}</span>
+                        <Badge variant="outline" className="border-gold/40 text-gold bg-gold/5 font-mono tabular-nums text-[11px]">
+                          {item.connectedCount}
+                        </Badge>
+                      </div>
+                      <div className="text-[11px] text-muted-foreground space-y-0.5 tabular-nums">
+                        <div>KSW Code: <span className="text-foreground font-semibold">{item.codeVerifiedCount}</span></div>
+                        <div>Link / Social: <span className="text-foreground font-semibold">{item.linkParticipantsCount}</span></div>
+                      </div>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => handleCopyPlatformLink(item.platform)}
+                        className="w-full h-8 rounded-xl border-border/60 text-[11px] gap-1.5"
+                      >
+                        <Copy className="w-3 h-3" /> Copy Link
+                      </Button>
+                    </div>
+                  ))}
+                </div>
+              </Card>
+
+              {/* Registered Online Attendees Table */}
+              <div className="space-y-4">
+                <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                  <div>
+                    <h3 className="font-display font-bold text-xl text-foreground">Online Attendance Registrants</h3>
+                    <p className="text-xs text-muted-foreground font-body">
+                      Every registrant is auto-confirmed and issued a unique KSW access code for live check-in.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-3">
+                    <div className="relative w-full sm:w-64">
+                      <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+                      <Input
+                        placeholder="Search name, KSW code, handle..."
+                        value={onlineSearch}
+                        onChange={(e) => { setOnlineSearch(e.target.value); setOnlinePage(1); }}
+                        className="pl-10 bg-zinc-900 border-border/60 rounded-2xl h-10 text-sm"
+                      />
+                    </div>
+                    <Select value={onlineStatusFilter} onValueChange={(v) => { setOnlineStatusFilter(v as "all" | "attended" | "awaiting"); setOnlinePage(1); }}>
+                      <SelectTrigger className="w-[155px] bg-zinc-900 border-border/60 rounded-2xl h-10 text-xs">
+                        <SelectValue placeholder="Status" />
+                      </SelectTrigger>
+                      <SelectContent className="bg-zinc-950 border-gold/30">
+                        <SelectItem value="all">All Statuses</SelectItem>
+                        <SelectItem value="attended">Attended Live</SelectItem>
+                        <SelectItem value="awaiting">Awaiting Check-In</SelectItem>
+                      </SelectContent>
+                    </Select>
+                    <Select value={onlinePlatformFilter} onValueChange={(v) => { setOnlinePlatformFilter(v); setOnlinePage(1); }}>
+                      <SelectTrigger className="w-[145px] bg-zinc-900 border-border/60 rounded-2xl h-10 text-xs">
+                        <SelectValue placeholder="Platform" />
+                      </SelectTrigger>
+                      <SelectContent className="bg-zinc-950 border-gold/30">
+                        <SelectItem value="all">All Platforms</SelectItem>
+                        {STREAM_PLATFORMS.map((plat) => (
+                          <SelectItem key={plat} value={plat}>{plat}</SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    <Button
+                      variant="outline"
+                      onClick={() =>
+                        exportCSV(
+                          prepareOnlineRegistrantsExportRows(filteredOnlineRegistrants),
+                          "online-attendance-registrants",
+                        )
+                      }
+                      className="border-border/60 rounded-2xl gap-2 h-10"
+                    >
+                      <Download className="h-4 w-4" /> Export CSV
+                    </Button>
+                  </div>
+                </div>
+
+                <Card className="bg-card/80 backdrop-blur-xl border-border/60 rounded-3xl shadow-2xl overflow-hidden">
+                  <CardContent className="p-0">
+                    <Table>
+                      <TableHeader className="bg-zinc-900/90 border-b border-border/60">
+                        <TableRow>
+                          <TableHead className="font-semibold text-xs uppercase tracking-wider text-muted-foreground">Registrant</TableHead>
+                          <TableHead className="font-semibold text-xs uppercase tracking-wider text-muted-foreground">Access Code</TableHead>
+                          <TableHead className="font-semibold text-xs uppercase tracking-wider text-muted-foreground">Contact &amp; Address</TableHead>
+                          <TableHead className="font-semibold text-xs uppercase tracking-wider text-muted-foreground">Social Account</TableHead>
+                          <TableHead className="font-semibold text-xs uppercase tracking-wider text-muted-foreground text-center">Status</TableHead>
+                          <TableHead className="font-semibold text-xs uppercase tracking-wider text-muted-foreground text-center">Actions</TableHead>
+                        </TableRow>
+                      </TableHeader>
+                      <TableBody>
+                        {paginatedOnlineRegistrants.map((reg) => {
+                          const mapPinUrl = buildGoogleMapsPinUrl(
+                            reg.latitude,
+                            reg.longitude,
+                            reg.residential_address,
+                          );
+                          return (
+                            <TableRow key={reg.id} className="hover:bg-zinc-900/50 border-b border-border/40">
+                              <TableCell className="text-sm">
+                                <div className="font-semibold text-foreground">{reg.full_name}</div>
+                                <div className="text-xs text-muted-foreground">{reg.email}</div>
+                              </TableCell>
+                              <TableCell>
+                                <Badge variant="outline" className="border-gold/50 bg-gold/10 text-gold font-mono tracking-wider tabular-nums">
+                                  {reg.access_code}
+                                </Badge>
+                              </TableCell>
+                              <TableCell className="text-xs max-w-[240px]">
+                                <div className="font-mono text-foreground">{reg.phone}</div>
+                                <div className="text-muted-foreground truncate" title={reg.residential_address}>
+                                  {reg.residential_address}
+                                </div>
+                                {mapPinUrl && (
+                                  <a
+                                    href={mapPinUrl}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="inline-flex items-center gap-1 text-[11px] text-gold hover:underline mt-0.5"
+                                  >
+                                    <MapPin className="w-3 h-3" /> Open Pin
+                                  </a>
+                                )}
+                              </TableCell>
+                              <TableCell className="text-xs">
+                                <div className="font-semibold text-foreground">{reg.social_platform}</div>
+                                <div className="text-muted-foreground font-mono">{reg.social_handle}</div>
+                              </TableCell>
+                              <TableCell className="text-center">
+                                <div className="flex flex-col items-center gap-1">
+                                  <Badge
+                                    variant="outline"
+                                    className={
+                                      reg.attended
+                                        ? "border-emerald-500/40 text-emerald-400 bg-emerald-500/10"
+                                        : "border-gold/40 text-gold bg-gold/10"
+                                    }
+                                  >
+                                    {reg.attended ? "Attended Live" : "Confirmed"}
+                                  </Badge>
+                                  {reg.connected_platform && (
+                                    <span className="text-[11px] text-muted-foreground">
+                                      via {reg.connected_platform}
+                                    </span>
+                                  )}
+                                </div>
+                              </TableCell>
+                              <TableCell className="text-center">
+                                <div className="flex items-center justify-center gap-1.5">
+                                  <Button
+                                    size="sm"
+                                    variant="ghost"
+                                    aria-label={`View details for ${reg.full_name}`}
+                                    onClick={() => setViewingOnlineRegistrant(reg)}
+                                    className="hover:text-gold rounded-lg"
+                                  >
+                                    <Eye className="h-4 w-4" />
+                                  </Button>
+                                  <Button
+                                    size="sm"
+                                    variant={reg.attended ? "outline" : "default"}
+                                    onClick={() => handleToggleOnlineAttended(reg)}
+                                    className={!reg.attended ? "bg-gradient-gold text-navy font-bold rounded-xl text-xs px-3" : "rounded-xl text-xs"}
+                                  >
+                                    {reg.attended ? "Undo" : "Mark Attended"}
+                                  </Button>
+                                  <Button
+                                    size="sm"
+                                    variant="ghost"
+                                    aria-label={`Delete ${reg.full_name}`}
+                                    onClick={() =>
+                                      setDeletingOnlineTarget({
+                                        type: "registrant",
+                                        id: reg.id,
+                                        label: reg.full_name,
+                                      })
+                                    }
+                                    className="hover:text-red-400 rounded-lg"
+                                  >
+                                    <Trash2 className="h-4 w-4 text-red-400" />
+                                  </Button>
+                                </div>
+                              </TableCell>
+                            </TableRow>
+                          );
+                        })}
+
+                        {filteredOnlineRegistrants.length === 0 && (
+                          <TableRow>
+                            <TableCell colSpan={6} className="text-center py-12 text-muted-foreground">
+                              No online registration records match your filters yet.
+                            </TableCell>
+                          </TableRow>
+                        )}
+                      </TableBody>
+                    </Table>
+                  </CardContent>
+
+                  {onlineTotalPages > 1 && (
+                    <div className="p-4 border-t border-border/50 flex items-center justify-between text-xs text-muted-foreground">
+                      <span>
+                        Page <strong>{onlinePage}</strong> of <strong>{onlineTotalPages}</strong> ({filteredOnlineRegistrants.length} records)
+                      </span>
+                      <div className="flex items-center gap-2">
+                        <Button variant="outline" size="sm" disabled={onlinePage === 1} onClick={() => setOnlinePage((p) => Math.max(1, p - 1))} className="rounded-xl border-border/60">
+                          <ChevronLeft className="w-4 h-4 mr-1" /> Previous
+                        </Button>
+                        <Button variant="outline" size="sm" disabled={onlinePage >= onlineTotalPages} onClick={() => setOnlinePage((p) => Math.min(onlineTotalPages, p + 1))} className="rounded-xl border-border/60">
+                          Next <ChevronRight className="w-4 h-4 ml-1" />
+                        </Button>
+                      </div>
+                    </div>
+                  )}
+                </Card>
+              </div>
+
+              {/* Connected Platform Participants Log */}
+              <div className="space-y-4">
+                <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                  <div>
+                    <h3 className="font-display font-bold text-xl text-foreground">Platform Stream Participants Roster</h3>
+                    <p className="text-xs text-muted-foreground font-body">
+                      Combined check-ins from Website KSW codes, streaming platform links, and social channel logs.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-3">
+                    <div className="relative w-full sm:w-56">
+                      <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+                      <Input
+                        placeholder="Search participant or handle..."
+                        value={participantSearch}
+                        onChange={(e) => setParticipantSearch(e.target.value)}
+                        className="pl-10 bg-zinc-900 border-border/60 rounded-2xl h-10 text-sm"
+                      />
+                    </div>
+                    <Select value={participantPlatformFilter} onValueChange={setParticipantPlatformFilter}>
+                      <SelectTrigger className="w-[150px] bg-zinc-900 border-border/60 rounded-2xl h-10 text-xs">
+                        <SelectValue placeholder="All Platforms" />
+                      </SelectTrigger>
+                      <SelectContent className="bg-zinc-950 border-gold/30">
+                        <SelectItem value="all">All Platforms</SelectItem>
+                        {STREAM_PLATFORMS.map((plat) => (
+                          <SelectItem key={plat} value={plat}>{plat}</SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    <Button
+                      variant="outline"
+                      onClick={() =>
+                        exportCSV(
+                          preparePlatformParticipantsExportRows(filteredPlatformParticipants),
+                          "stream-platform-participants",
+                        )
+                      }
+                      className="border-border/60 rounded-2xl gap-2 h-10"
+                    >
+                      <Download className="h-4 w-4" /> Export CSV
+                    </Button>
+                  </div>
+                </div>
+
+                <Card className="bg-card/80 backdrop-blur-xl border-border/60 rounded-3xl shadow-2xl overflow-hidden">
+                  <CardContent className="p-0">
+                    <Table>
+                      <TableHeader className="bg-zinc-900/90 border-b border-border/60">
+                        <TableRow>
+                          <TableHead className="font-semibold text-xs uppercase tracking-wider text-muted-foreground">Participant</TableHead>
+                          <TableHead className="font-semibold text-xs uppercase tracking-wider text-muted-foreground">Platform</TableHead>
+                          <TableHead className="font-semibold text-xs uppercase tracking-wider text-muted-foreground">Code / Entry Type</TableHead>
+                          <TableHead className="font-semibold text-xs uppercase tracking-wider text-muted-foreground">Handle &amp; Location</TableHead>
+                          <TableHead className="font-semibold text-xs uppercase tracking-wider text-muted-foreground">Connected At</TableHead>
+                          <TableHead className="font-semibold text-xs uppercase tracking-wider text-muted-foreground text-center">Actions</TableHead>
+                        </TableRow>
+                      </TableHeader>
+                      <TableBody>
+                        {filteredPlatformParticipants.slice(0, 50).map((p) => (
+                          <TableRow key={p.id} className="hover:bg-zinc-900/50 border-b border-border/40">
+                            <TableCell className="text-sm">
+                              <div className="font-semibold text-foreground">{p.name || "Online Viewer"}</div>
+                              {p.contact && <div className="text-xs text-muted-foreground font-mono">{p.contact}</div>}
+                            </TableCell>
+                            <TableCell>
+                              <Badge variant="outline" className="border-gold/40 text-gold bg-gold/5 text-xs">
+                                {normalizeStreamPlatform(p.platform || p.social_platform)}
+                              </Badge>
+                            </TableCell>
+                            <TableCell className="text-xs">
+                              {p.access_code ? (
+                                <Badge variant="outline" className="border-emerald-500/40 text-emerald-400 bg-emerald-500/10 font-mono">
+                                  {p.access_code}
+                                </Badge>
+                              ) : (
+                                <Badge variant="outline" className="border-border/60 text-muted-foreground">
+                                  {(p.source_type || "platform_link").replace("_", " ")}
+                                </Badge>
+                              )}
+                            </TableCell>
+                            <TableCell className="text-xs text-muted-foreground">
+                              {p.social_handle && <div className="font-mono text-foreground">{p.social_handle}</div>}
+                              <div>{p.location || "—"}</div>
+                            </TableCell>
+                            <TableCell className="text-xs text-muted-foreground tabular-nums">
+                              {p.joined_at || p.created_at
+                                ? new Date((p.joined_at || p.created_at)!).toLocaleString()
+                                : "—"}
+                            </TableCell>
+                            <TableCell className="text-center">
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                aria-label={`Delete participant ${p.name || "viewer"}`}
+                                onClick={() =>
+                                  setDeletingOnlineTarget({
+                                    type: "participant",
+                                    id: p.id,
+                                    label: p.name || "Participant",
+                                  })
+                                }
+                                className="hover:text-red-400 rounded-lg"
+                              >
+                                <Trash2 className="h-4 w-4 text-red-400" />
+                              </Button>
+                            </TableCell>
+                          </TableRow>
+                        ))}
+                        {filteredPlatformParticipants.length === 0 && (
+                          <TableRow>
+                            <TableCell colSpan={6} className="text-center py-10 text-muted-foreground">
+                              No platform stream participants recorded yet.
+                            </TableCell>
+                          </TableRow>
+                        )}
+                      </TableBody>
+                    </Table>
+                  </CardContent>
+                </Card>
+              </div>
+            </div>
+          )}
+
           {/* TAB 5: PROGRAMS */}
           {activeTab === "programs" && (
             <div className="space-y-6 animate-fade-up">
@@ -2206,6 +2856,45 @@ const SuperAdminDashboard = () => {
                     <div className="text-2xl font-bold font-display text-emerald-400">{liveChats.length}</div>
                     <div className="text-xs text-muted-foreground">Live Chat Messages</div>
                   </div>
+                </div>
+              </Card>
+
+              {/* Cross-Platform Audience Tracking Card */}
+              <Card className="bg-card/80 backdrop-blur-xl border border-border/60 rounded-3xl p-6 shadow-xl space-y-4">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <h3 className="font-display font-bold text-lg text-foreground flex items-center gap-2">
+                      <Wifi className="w-4 h-4 text-gold" /> Cross-Platform Connected Participants ({onlineSummary.totalStreamParticipants})
+                    </h3>
+                    <p className="text-xs text-muted-foreground font-body">
+                      {onlineSummary.totalAttended} registered online attendees verified live via KSW code.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => setActiveTab("online-attendance")}
+                      className="rounded-xl border-border/60 text-xs"
+                    >
+                      Open Online Attendance
+                    </Button>
+                    <Button
+                      size="sm"
+                      onClick={() => setIsRecordingPlatformParticipant(true)}
+                      className="bg-gradient-gold text-navy font-bold rounded-xl text-xs gap-1.5"
+                    >
+                      <PlusCircle className="w-3.5 h-3.5" /> Record Participant
+                    </Button>
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2.5">
+                  {onlineSummary.platformBreakdown.map((item) => (
+                    <div key={item.platform} className="rounded-2xl bg-zinc-900/80 border border-border/40 p-3 text-center space-y-1">
+                      <div className="text-lg font-display font-bold text-gold tabular-nums">{item.connectedCount}</div>
+                      <div className="text-[11px] font-semibold text-foreground">{item.platform}</div>
+                    </div>
+                  ))}
                 </div>
               </Card>
 
@@ -2594,10 +3283,12 @@ const SuperAdminDashboard = () => {
 
           {/* TAB 13: EXPORT CENTER */}
           {activeTab === "export" && (
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 animate-fade-up">
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 animate-fade-up">
               {[
                 { label: "Export Full Attendees CSV", desc: "Download full unmasked attendee contact list with church center & privacy status", onClick: () => exportAttendeeCSV(programAttendees, "all-attendees-follow-up") },
                 { label: "Export External Churches CSV", desc: "Download external church attendees ready for call-center follow-up", onClick: () => exportAttendeeCSV(filterExternalChurchAttendees(programAttendees), "external-churches-follow-up") },
+                { label: "Export Online Registrants CSV", desc: "Download online registrants with KSW access codes, handles, coordinates, and live check-in state", onClick: () => exportCSV(prepareOnlineRegistrantsExportRows(programOnlineRegistrants), "online-attendance-registrants") },
+                { label: "Export Platform Participants CSV", desc: "Download cross-platform live participants across Website, YouTube, Instagram, TikTok, and Telegram", onClick: () => exportCSV(preparePlatformParticipantsExportRows(typedLiveParticipants), "stream-platform-participants") },
                 { label: "Export Church Statistics", desc: "Download church centers breakdown, targets, and confirmation rates", onClick: () => exportCSV(churchLeaderboard as any, "church-stats") },
                 { label: "Export Inviters Roster", desc: "Download full list of registered inviters and invitation counts", onClick: () => exportCSV(enrichInvitersWithLiveCounts(inviters as any, liveInviterCounts) as any, "inviters-list") },
               ].map((item) => (
@@ -3206,6 +3897,225 @@ const SuperAdminDashboard = () => {
         onDeleteDuplicates={handleDeleteDuplicates}
         showChurchName
       />
+
+      {/* MODAL: View Online Registrant Details */}
+      <Dialog open={!!viewingOnlineRegistrant} onOpenChange={(open) => !open && setViewingOnlineRegistrant(null)}>
+        <DialogContent className="bg-zinc-950 border-gold/40 text-foreground rounded-3xl max-w-lg">
+          <DialogHeader>
+            <DialogTitle className="font-display text-xl font-bold flex items-center gap-2">
+              <Globe className="w-5 h-5 text-gold" /> Online Registrant Details
+            </DialogTitle>
+            <DialogDescription className="text-xs text-muted-foreground">
+              Full registration record, access code, and Google Maps pin coordinates.
+            </DialogDescription>
+          </DialogHeader>
+          {viewingOnlineRegistrant && (
+            <div className="space-y-4 py-2 text-xs">
+              <div className="p-4 rounded-2xl bg-zinc-900/90 border border-gold/30 flex items-center justify-between">
+                <div>
+                  <div className="text-muted-foreground">Access Code</div>
+                  <div className="text-2xl font-display font-bold text-gold tracking-widest tabular-nums">
+                    {viewingOnlineRegistrant.access_code}
+                  </div>
+                </div>
+                <div className="flex flex-col items-end gap-1">
+                  <Badge className="bg-emerald-500/15 text-emerald-400 border-emerald-500/30">Confirmed</Badge>
+                  <Badge variant="outline" className={viewingOnlineRegistrant.attended ? "border-emerald-500/40 text-emerald-400" : "border-gold/40 text-gold"}>
+                    {viewingOnlineRegistrant.attended ? "Attended Live" : "Awaiting Check-In"}
+                  </Badge>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="p-3 rounded-xl bg-zinc-900/60 border border-border/50">
+                  <div className="text-muted-foreground mb-0.5">Full Name</div>
+                  <div className="font-semibold text-foreground">{viewingOnlineRegistrant.full_name}</div>
+                </div>
+                <div className="p-3 rounded-xl bg-zinc-900/60 border border-border/50">
+                  <div className="text-muted-foreground mb-0.5">Contact Phone</div>
+                  <div className="font-mono text-foreground">{viewingOnlineRegistrant.phone}</div>
+                </div>
+                <div className="p-3 rounded-xl bg-zinc-900/60 border border-border/50">
+                  <div className="text-muted-foreground mb-0.5">Email Address</div>
+                  <div className="text-foreground break-all">{viewingOnlineRegistrant.email}</div>
+                </div>
+                <div className="p-3 rounded-xl bg-zinc-900/60 border border-border/50">
+                  <div className="text-muted-foreground mb-0.5">Social Account</div>
+                  <div className="text-foreground">
+                    {viewingOnlineRegistrant.social_platform} · <span className="font-mono text-gold">{viewingOnlineRegistrant.social_handle}</span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="p-3 rounded-xl bg-zinc-900/60 border border-border/50 space-y-1">
+                <div className="flex items-center justify-between">
+                  <span className="text-muted-foreground">Residential Address</span>
+                  {buildGoogleMapsPinUrl(viewingOnlineRegistrant.latitude, viewingOnlineRegistrant.longitude, viewingOnlineRegistrant.residential_address) && (
+                    <a
+                      href={buildGoogleMapsPinUrl(viewingOnlineRegistrant.latitude, viewingOnlineRegistrant.longitude, viewingOnlineRegistrant.residential_address)!}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 text-gold hover:underline font-semibold"
+                    >
+                      Open in Google Maps <ExternalLink className="w-3 h-3" />
+                    </a>
+                  )}
+                </div>
+                <div className="text-foreground">{viewingOnlineRegistrant.residential_address}</div>
+                {formatCoordinatesLabel(viewingOnlineRegistrant.latitude, viewingOnlineRegistrant.longitude) && (
+                  <div className="text-[11px] font-mono text-muted-foreground">
+                    Coordinates: {formatCoordinatesLabel(viewingOnlineRegistrant.latitude, viewingOnlineRegistrant.longitude)}
+                  </div>
+                )}
+              </div>
+
+              {viewingOnlineRegistrant.prayer_expectation && (
+                <div className="p-3 rounded-xl bg-zinc-900/60 border border-border/50">
+                  <div className="text-muted-foreground mb-1">Prayer Expectation</div>
+                  <div className="text-zinc-200 whitespace-pre-line">{viewingOnlineRegistrant.prayer_expectation}</div>
+                </div>
+              )}
+            </div>
+          )}
+          <DialogFooter>
+            {viewingOnlineRegistrant && (
+              <Button
+                variant="outline"
+                onClick={() => handleToggleOnlineAttended(viewingOnlineRegistrant)}
+                className="rounded-xl border-gold/40 text-gold"
+              >
+                {viewingOnlineRegistrant.attended ? "Mark Awaiting" : "Mark Attended Live"}
+              </Button>
+            )}
+            <Button onClick={() => setViewingOnlineRegistrant(null)} className="bg-gradient-gold text-navy font-bold rounded-xl">
+              Close
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* MODAL: Record Cross-Platform Stream Participant */}
+      <Dialog open={isRecordingPlatformParticipant} onOpenChange={(open) => !savingPlatformParticipant && setIsRecordingPlatformParticipant(open)}>
+        <DialogContent className="bg-zinc-950 border-gold/40 text-foreground rounded-3xl max-w-md">
+          <DialogHeader>
+            <DialogTitle className="font-display text-xl font-bold flex items-center gap-2">
+              <Wifi className="w-5 h-5 text-gold" /> Record Platform Participant
+            </DialogTitle>
+            <DialogDescription className="text-xs text-muted-foreground">
+              Log viewers connected via YouTube, Instagram, TikTok, Telegram, Facebook, or Website links.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3.5 py-2">
+            <div className="space-y-1.5">
+              <Label className="text-xs">Participant Name / Viewer *</Label>
+              <Input
+                value={newPlatformParticipant.name}
+                onChange={(e) => setNewPlatformParticipant((p) => ({ ...p, name: e.target.value }))}
+                placeholder="e.g. Kwame Boateng"
+                className="bg-zinc-900 border-border/60"
+              />
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <Label className="text-xs">Streaming Platform *</Label>
+                <Select
+                  value={newPlatformParticipant.platform}
+                  onValueChange={(val) => setNewPlatformParticipant((p) => ({ ...p, platform: val }))}
+                >
+                  <SelectTrigger className="bg-zinc-900 border-border/60">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent className="bg-zinc-950 border-gold/30">
+                    {STREAM_PLATFORMS.map((plat) => (
+                      <SelectItem key={plat} value={plat}>{plat}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-1.5">
+                <Label className="text-xs">Social Handle</Label>
+                <Input
+                  value={newPlatformParticipant.social_handle}
+                  onChange={(e) => setNewPlatformParticipant((p) => ({ ...p, social_handle: e.target.value }))}
+                  placeholder="@handle"
+                  className="bg-zinc-900 border-border/60"
+                />
+              </div>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <Label className="text-xs">Contact (Phone / Email)</Label>
+                <Input
+                  value={newPlatformParticipant.contact}
+                  onChange={(e) => setNewPlatformParticipant((p) => ({ ...p, contact: e.target.value }))}
+                  placeholder="Optional"
+                  className="bg-zinc-900 border-border/60"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label className="text-xs">City / Location</Label>
+                <Input
+                  value={newPlatformParticipant.location}
+                  onChange={(e) => setNewPlatformParticipant((p) => ({ ...p, location: e.target.value }))}
+                  placeholder="e.g. Accra"
+                  className="bg-zinc-900 border-border/60"
+                />
+              </div>
+            </div>
+            <div className="space-y-1.5">
+              <Label className="text-xs">Notes</Label>
+              <Textarea
+                rows={2}
+                value={newPlatformParticipant.notes}
+                onChange={(e) => setNewPlatformParticipant((p) => ({ ...p, notes: e.target.value }))}
+                placeholder="Optional note (e.g. joined via YouTube stream link)"
+                className="bg-zinc-900 border-border/60"
+              />
+            </div>
+          </div>
+          <DialogFooter>
+            <Button
+              variant="outline"
+              disabled={savingPlatformParticipant}
+              onClick={() => setIsRecordingPlatformParticipant(false)}
+              className="rounded-xl"
+            >
+              Cancel
+            </Button>
+            <Button
+              disabled={savingPlatformParticipant}
+              onClick={handleRecordPlatformParticipant}
+              className="bg-gradient-gold text-navy font-bold rounded-xl shadow-gold"
+            >
+              {savingPlatformParticipant ? "Recording..." : "Record Participant"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* MODAL: Confirm Delete Online Record */}
+      <Dialog open={!!deletingOnlineTarget} onOpenChange={(open) => !open && setDeletingOnlineTarget(null)}>
+        <DialogContent className="bg-zinc-950 border-red-500/40 text-foreground rounded-3xl max-w-sm">
+          <DialogHeader>
+            <DialogTitle className="font-display text-lg font-bold">Confirm Deletion</DialogTitle>
+            <DialogDescription className="text-xs text-muted-foreground">
+              Remove <span className="font-semibold text-foreground">{deletingOnlineTarget?.label}</span> from online records? This action cannot be undone.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setDeletingOnlineTarget(null)} className="rounded-xl">
+              Cancel
+            </Button>
+            <Button
+              variant="destructive"
+              onClick={handleConfirmDeleteOnlineTarget}
+              className="rounded-xl"
+            >
+              Delete Record
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 };
