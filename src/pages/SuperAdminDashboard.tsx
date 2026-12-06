@@ -24,7 +24,7 @@ import logo from "@/assets/logo.webp";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { NotificationsMenu } from "@/components/NotificationsMenu";
 import { DuplicateAttendeesDialog } from "@/components/admin/DuplicateAttendeesDialog";
-import { assignAdminChurch, assignChurchAdminRole } from "@/lib/admin-church";
+import { assignAdminChurch, assignChurchAdminRole, deleteAdminAccount } from "@/lib/admin-church";
 import {
   buildCsvContent,
   filterExternalChurchAttendees,
@@ -55,6 +55,16 @@ import {
 import { chunkArray, fetchAllPaginated } from "@/utils/supabasePagination";
 import type { Tables } from "@/integrations/supabase/types";
 import WorshipLoader from "@/components/WorshipLoader";
+import {
+  dispatchVercelAttendeeWelcomeEmail,
+  dispatchVercelChurchAttendeeAlert,
+  triggerOnlineCountdownReminders,
+} from "@/lib/vercel-alerts";
+import {
+  REMINDER_MILESTONE_DAYS,
+  extractProgramDateYmd,
+  formatProgramDateLabel,
+} from "@/utils/onlineReminders";
 
 const SuperAdminShopSection = React.lazy(() => import("@/components/admin/SuperAdminShopSection"));
 
@@ -111,6 +121,10 @@ const SuperAdminDashboard = () => {
   const [savingAdminChurch, setSavingAdminChurch] = useState(false);
   const [adminChurchError, setAdminChurchError] = useState("");
   const [assigningRoleUserId, setAssigningRoleUserId] = useState<string | null>(null);
+  const [currentAdminUserId, setCurrentAdminUserId] = useState<string | null>(null);
+  const [deletingAdmin, setDeletingAdmin] = useState<any>(null);
+  const [isDeletingAdmin, setIsDeletingAdmin] = useState(false);
+  const [deleteAdminError, setDeleteAdminError] = useState("");
   const [duplicateDialogOpen, setDuplicateDialogOpen] = useState(false);
   const [deletingDuplicates, setDeletingDuplicates] = useState(false);
   const [editingTestimonial, setEditingTestimonial] = useState<any>(null);
@@ -167,6 +181,8 @@ const SuperAdminDashboard = () => {
     id: string;
     label: string;
   } | null>(null);
+  const [selectedReminderDays, setSelectedReminderDays] = useState<number>(10);
+  const [sendingReminders, setSendingReminders] = useState(false);
 
   useEffect(() => {
     const checkAuth = async () => {
@@ -177,6 +193,7 @@ const SuperAdminDashboard = () => {
           navigate("/admin");
           return;
         }
+        setCurrentAdminUserId(user.id);
 
         const { data: roles, error } = await supabase
           .from("user_roles")
@@ -1167,19 +1184,75 @@ const SuperAdminDashboard = () => {
     }
 
     if (insertedMember?.id) {
-      supabase.functions.invoke("send-inviter-email", {
+      const selectedChurchName =
+        churches.find((c: any) => c.id === newAttendee.church_id)?.name || "Registered Church";
+      const inviterDisplayName =
+        newAttendee.inviter_id === "none"
+          ? "Self-Invite"
+          : inviters.find((i: any) => i.id === newAttendee.inviter_id)?.full_name || "Super Admin";
+
+      void supabase.functions.invoke("send-inviter-email", {
         body: { memberId: insertedMember.id },
-      }).then(({ error: emailError }) => {
-        if (emailError) {
-          console.error("Attendee email alert failed:", emailError);
-        }
       });
+
+      void dispatchVercelChurchAttendeeAlert({
+        churchId: newAttendee.church_id,
+        churchName: selectedChurchName,
+        inviterId: newAttendee.inviter_id === "none" ? null : newAttendee.inviter_id,
+        inviterName: inviterDisplayName,
+        attendees: [
+          {
+            fullName: newAttendee.full_name.trim(),
+            phone: newAttendee.phone.trim(),
+          },
+        ],
+      });
+
+      if (newAttendee.email?.trim()) {
+        void dispatchVercelAttendeeWelcomeEmail({
+          email: newAttendee.email.trim(),
+          fullName: newAttendee.full_name.trim(),
+          churchName: selectedChurchName,
+          inviterName: inviterDisplayName,
+        });
+      }
     }
 
     toast.success("Attendee added!");
     setIsAddingAttendee(false);
     setNewAttendee({ church_id: "", full_name: "", phone: "", email: "", occupation: "", location: "", date_of_birth: "", inviter_id: "none" });
     queryClient.invalidateQueries({ queryKey: ["all-attendees"] });
+  };
+
+  const handleSendOnlineCountdownReminders = async () => {
+    if (sendingReminders) return;
+    setSendingReminders(true);
+    try {
+      const { data: sessionData } = await supabase.auth.getSession();
+      const accessToken = sessionData?.session?.access_token;
+      if (!accessToken) {
+        toast.error("Please sign in again to dispatch reminder emails.");
+        return;
+      }
+      const activeProg = programs.find((p: any) => p.is_active);
+      const programDateYmd = extractProgramDateYmd(activeProg?.start_date);
+      const result = await triggerOnlineCountdownReminders({
+        accessToken,
+        milestoneDays: selectedReminderDays,
+        programDate: programDateYmd,
+      });
+      if (!result.ok) {
+        toast.error(result.error || "Could not send countdown reminders.");
+        return;
+      }
+      toast.success(
+        `Sent ${result.sentCount ?? 0} ${selectedReminderDays}-day reminder email${result.sentCount === 1 ? "" : "s"}` +
+          (result.skippedAlreadySent ? ` (${result.skippedAlreadySent} already notified)` : "") +
+          (result.failedCount ? ` — ${result.failedCount} failed` : ""),
+      );
+    } finally {
+      setSendingReminders(false);
+    }
   };
 
   const handleDeleteAttendee = async (id: string) => {
@@ -1275,6 +1348,31 @@ const SuperAdminDashboard = () => {
       toast.error(message);
     } finally {
       setSavingAdminChurch(false);
+    }
+  };
+
+  const handleDeleteAdmin = async () => {
+    if (!deletingAdmin || isDeletingAdmin) return;
+    setIsDeletingAdmin(true);
+    setDeleteAdminError("");
+    try {
+      await deleteAdminAccount({
+        userId: deletingAdmin.user_id,
+        profileId: deletingAdmin.id,
+        currentUserId: currentAdminUserId,
+      });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["all-admins"] }),
+        queryClient.invalidateQueries({ queryKey: ["audit-logs"] }),
+      ]);
+      toast.success(`${deletingAdmin.full_name || deletingAdmin.email || "Administrator"} deleted from the system.`);
+      setDeletingAdmin(null);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Could not delete the administrator account. Check your permissions.";
+      setDeleteAdminError(message);
+      toast.error(message);
+    } finally {
+      setIsDeletingAdmin(false);
     }
   };
 
@@ -2369,6 +2467,55 @@ const SuperAdminDashboard = () => {
                 </div>
               </Card>
 
+              {/* Automated & On-Demand Online Countdown Email Reminders (10, 8, 6, 4, 2, 1 days before) */}
+              <Card className="bg-card/80 backdrop-blur-xl border-gold/25 rounded-3xl p-6 shadow-xl space-y-4">
+                <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                  <div className="space-y-1">
+                    <h3 className="font-display font-bold text-lg text-foreground flex items-center gap-2">
+                      <Mail className="w-5 h-5 text-gold" /> Online Attendee Countdown Email Alerts
+                    </h3>
+                    <p className="text-xs text-muted-foreground font-body">
+                      Automatic Resend emails go out at <strong>10, 8, 6, 4, 2, and 1 days</strong> before{" "}
+                      <strong>
+                        {formatProgramDateLabel(
+                          extractProgramDateYmd(programs.find((p: any) => p.is_active)?.start_date),
+                        )}
+                      </strong>{" "}
+                      with each registrant&apos;s KSW access code and live check-in instructions.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div className="flex items-center gap-1 rounded-2xl bg-zinc-900 border border-border/60 p-1">
+                      {REMINDER_MILESTONE_DAYS.map((days) => (
+                        <button
+                          key={days}
+                          type="button"
+                          onClick={() => setSelectedReminderDays(days)}
+                          className={`px-2.5 py-1.5 rounded-xl text-xs font-semibold transition-all tabular-nums ${
+                            selectedReminderDays === days
+                              ? "bg-gradient-gold text-navy shadow-sm"
+                              : "text-muted-foreground hover:text-foreground"
+                          }`}
+                        >
+                          {days}d
+                        </button>
+                      ))}
+                    </div>
+                    <Button
+                      type="button"
+                      disabled={sendingReminders}
+                      onClick={handleSendOnlineCountdownReminders}
+                      className="bg-gradient-gold text-navy font-bold rounded-2xl gap-2 shadow-gold h-10 px-4"
+                    >
+                      <Mail className="h-4 w-4" />
+                      {sendingReminders
+                        ? "Sending Reminders..."
+                        : `Send ${selectedReminderDays}-Day Alert Now`}
+                    </Button>
+                  </div>
+                </div>
+              </Card>
+
               {/* Registered Online Attendees Table */}
               <div className="space-y-4">
                 <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
@@ -3171,49 +3318,74 @@ const SuperAdminDashboard = () => {
                         <TableHead className="font-semibold text-xs uppercase tracking-wider text-muted-foreground">Email</TableHead>
                         <TableHead className="font-semibold text-xs uppercase tracking-wider text-muted-foreground">Assigned Church</TableHead>
                         <TableHead className="font-semibold text-xs uppercase tracking-wider text-muted-foreground text-center">System Roles</TableHead>
-                        <TableHead className="text-right">Church Assignment</TableHead>
+                        <TableHead className="text-right">Actions</TableHead>
                       </TableRow>
                     </TableHeader>
                     <TableBody>
-                      {admins.map((adm: any) => (
-                        <TableRow key={adm.id} className="hover:bg-zinc-900/50 border-b border-border/40">
-                          <TableCell className="font-semibold text-foreground text-sm">{adm.full_name || "Admin"}</TableCell>
-                          <TableCell className="text-sm text-muted-foreground">{adm.email}</TableCell>
-                          <TableCell className="text-sm text-muted-foreground">{(adm.churches as any)?.name || "Not assigned"}</TableCell>
-                          <TableCell className="text-center">
-                            <div className="flex items-center justify-center gap-1">
-                              {(adm.roles || []).map((r: any) => (
-                                <Badge key={r.role} className={r.role === "super_admin" ? "bg-gradient-gold text-navy font-bold border-0" : "bg-zinc-800 text-zinc-300 border-0"}>
-                                  {r.role.replace("_", " ")}
+                      {admins.map((adm: any) => {
+                        const isSelf = !!currentAdminUserId && adm.user_id === currentAdminUserId;
+                        const adminLabel = adm.full_name || adm.email || "Administrator";
+                        return (
+                          <TableRow key={adm.id} className="hover:bg-zinc-900/50 border-b border-border/40">
+                            <TableCell className="font-semibold text-foreground text-sm">
+                              {adm.full_name || "Admin"}
+                              {isSelf && (
+                                <Badge variant="outline" className="ml-2 border-gold/40 text-gold text-[10px] py-0">
+                                  You
                                 </Badge>
-                              ))}
-                            </div>
-                          </TableCell>
-                          <TableCell className="text-right">
-                            <div className="flex items-center justify-end gap-2">
-                              {!(adm.roles || []).some((r: any) => r.role === "church_admin") && (
-                                <Button
-                                  variant="outline"
-                                  size="sm"
-                                  disabled={assigningRoleUserId === adm.user_id}
-                                  aria-label={`Assign church admin role to ${adm.full_name || adm.email}`}
-                                  onClick={() => handleAssignChurchAdminRole(adm)}
-                                >
-                                  <Shield className="h-4 w-4 mr-1.5" />
-                                  {assigningRoleUserId === adm.user_id ? "Assigning..." : "Assign Church Admin"}
-                                </Button>
                               )}
-                              <Button variant="outline" size="sm" aria-label={`Assign church to ${adm.full_name || adm.email}`} onClick={() => {
-                                setAdminChurchError("");
-                                setEditingAdmin({ ...adm });
-                              }}>
-                                <Church className="h-4 w-4 mr-2" />
-                                {adm.church_id ? "Change Church" : "Assign Church"}
-                              </Button>
-                            </div>
-                          </TableCell>
-                        </TableRow>
-                      ))}
+                            </TableCell>
+                            <TableCell className="text-sm text-muted-foreground">{adm.email}</TableCell>
+                            <TableCell className="text-sm text-muted-foreground">{(adm.churches as any)?.name || "Not assigned"}</TableCell>
+                            <TableCell className="text-center">
+                              <div className="flex items-center justify-center gap-1">
+                                {(adm.roles || []).map((r: any) => (
+                                  <Badge key={r.role} className={r.role === "super_admin" ? "bg-gradient-gold text-navy font-bold border-0" : "bg-zinc-800 text-zinc-300 border-0"}>
+                                    {r.role.replace("_", " ")}
+                                  </Badge>
+                                ))}
+                              </div>
+                            </TableCell>
+                            <TableCell className="text-right">
+                              <div className="flex items-center justify-end gap-2">
+                                {!(adm.roles || []).some((r: any) => r.role === "church_admin") && (
+                                  <Button
+                                    variant="outline"
+                                    size="sm"
+                                    disabled={assigningRoleUserId === adm.user_id}
+                                    aria-label={`Assign church admin role to ${adminLabel}`}
+                                    onClick={() => handleAssignChurchAdminRole(adm)}
+                                  >
+                                    <Shield className="h-4 w-4 mr-1.5" />
+                                    {assigningRoleUserId === adm.user_id ? "Assigning..." : "Assign Church Admin"}
+                                  </Button>
+                                )}
+                                <Button variant="outline" size="sm" aria-label={`Assign church to ${adminLabel}`} onClick={() => {
+                                  setAdminChurchError("");
+                                  setEditingAdmin({ ...adm });
+                                }}>
+                                  <Church className="h-4 w-4 mr-2" />
+                                  {adm.church_id ? "Change Church" : "Assign Church"}
+                                </Button>
+                                <Button
+                                  variant="destructive"
+                                  size="sm"
+                                  disabled={isSelf}
+                                  title={isSelf ? "You cannot delete your own active account" : `Delete ${adminLabel}`}
+                                  aria-label={`Delete admin ${adminLabel}`}
+                                  onClick={() => {
+                                    setDeleteAdminError("");
+                                    setDeletingAdmin(adm);
+                                  }}
+                                >
+                                  <Trash2 className="h-4 w-4 mr-1.5" />
+                                  Delete
+                                </Button>
+                              </div>
+                            </TableCell>
+                          </TableRow>
+                        );
+                      })}
                     </TableBody>
                   </Table>
                 </CardContent>
@@ -3337,6 +3509,72 @@ const SuperAdminDashboard = () => {
             <Button variant="outline" disabled={savingAdminChurch} onClick={() => setEditingAdmin(null)}>Cancel</Button>
             <Button disabled={savingAdminChurch || churchesLoading || churchesError || !editingAdmin?.church_id || churches.length === 0} onClick={handleSaveAdminChurch}>
               <Check className="mr-2 h-4 w-4" />{savingAdminChurch ? "Saving…" : "Save Church"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* MODAL: Confirm Delete Administrator */}
+      <Dialog
+        open={!!deletingAdmin}
+        onOpenChange={(open) => {
+          if (!open && !isDeletingAdmin) {
+            setDeletingAdmin(null);
+            setDeleteAdminError("");
+          }
+        }}
+      >
+        <DialogContent className="bg-zinc-950 border-red-500/40 text-foreground rounded-3xl max-w-md">
+          <DialogHeader>
+            <DialogTitle className="font-display text-lg font-bold text-red-400">Delete Administrator</DialogTitle>
+            <DialogDescription className="text-xs text-muted-foreground">
+              Permanently remove this administrator account, its roles, and dashboard access from the system. This action cannot be undone.
+            </DialogDescription>
+          </DialogHeader>
+          {deletingAdmin && (
+            <div className="space-y-3 py-2">
+              <div className="rounded-2xl border border-border/60 bg-zinc-900/70 p-3.5 text-sm space-y-1.5">
+                <p className="font-semibold text-foreground">{deletingAdmin.full_name || "Admin"}</p>
+                <p className="text-xs text-muted-foreground break-all">{deletingAdmin.email}</p>
+                <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                  {(deletingAdmin.roles || []).length > 0 ? (
+                    (deletingAdmin.roles || []).map((r: any) => (
+                      <Badge key={r.role} className="bg-zinc-800 text-zinc-200 border-0 text-[11px]">
+                        {r.role.replace("_", " ")}
+                      </Badge>
+                    ))
+                  ) : (
+                    <span className="text-xs text-muted-foreground">No assigned roles</span>
+                  )}
+                </div>
+              </div>
+              {deleteAdminError && (
+                <p role="alert" className="text-xs text-red-400 break-words">
+                  {deleteAdminError}
+                </p>
+              )}
+            </div>
+          )}
+          <DialogFooter>
+            <Button
+              variant="outline"
+              disabled={isDeletingAdmin}
+              onClick={() => {
+                setDeletingAdmin(null);
+                setDeleteAdminError("");
+              }}
+              className="rounded-xl"
+            >
+              Cancel
+            </Button>
+            <Button
+              variant="destructive"
+              disabled={isDeletingAdmin}
+              onClick={handleDeleteAdmin}
+              className="rounded-xl"
+            >
+              <Trash2 className="mr-2 h-4 w-4" />
+              {isDeletingAdmin ? "Deleting..." : "Confirm Delete Admin"}
             </Button>
           </DialogFooter>
         </DialogContent>

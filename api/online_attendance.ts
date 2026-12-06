@@ -1,25 +1,20 @@
-import type { IncomingMessage, ServerResponse } from "node:http";
-import { DEFAULT_SITE_URL, isValidEmailAddress } from "../src/utils/churchAlertEmail";
 import {
   ONLINE_ADMIN_ALERT_RECIPIENTS,
+  isValidEmailAddress,
   isValidKswAccessCode,
   normalizeKswAccessCode,
-} from "../src/utils/onlineAttendance";
-import {
+  readJsonBody,
   renderOnlineRegistrationAdminAlertEmail,
   renderOnlineRegistrationConfirmationEmail,
-} from "../src/utils/onlineAttendanceEmail";
+  resolveResendConfig,
+  resolveSiteAndLogoUrls,
+  sendJson,
+  sendViaResend,
+  type VercelRequest,
+  type VercelResponse,
+} from "./_shared.js";
 
-interface VercelRequest extends IncomingMessage {
-  body?: unknown;
-}
-
-interface VercelResponse extends ServerResponse {
-  status: (code: number) => VercelResponse;
-  json: (payload: unknown) => void;
-}
-
-interface OnlineAttendanceEmailBody {
+interface OnlineAttendanceEmailBody extends Record<string, unknown> {
   fullName?: string;
   email?: string;
   phone?: string;
@@ -33,69 +28,6 @@ interface OnlineAttendanceEmailBody {
   accessCode?: string;
 }
 
-function sendJson(res: VercelResponse, statusCode: number, payload: unknown) {
-  if (typeof res.status === "function" && typeof res.json === "function") {
-    res.status(statusCode).json(payload);
-    return;
-  }
-  res.statusCode = statusCode;
-  res.setHeader("Content-Type", "application/json");
-  res.end(JSON.stringify(payload));
-}
-
-async function readJsonBody(req: VercelRequest): Promise<OnlineAttendanceEmailBody> {
-  if (req.body && typeof req.body === "object") {
-    return req.body as OnlineAttendanceEmailBody;
-  }
-  if (typeof req.body === "string") {
-    try {
-      return JSON.parse(req.body) as OnlineAttendanceEmailBody;
-    } catch {
-      return {};
-    }
-  }
-  const chunks: Buffer[] = [];
-  for await (const chunk of req) {
-    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
-  }
-  const raw = Buffer.concat(chunks).toString("utf8");
-  if (!raw.trim()) return {};
-  try {
-    return JSON.parse(raw) as OnlineAttendanceEmailBody;
-  } catch {
-    return {};
-  }
-}
-
-async function dispatchResendEmail(params: {
-  apiKey: string;
-  from: string;
-  to: string[];
-  subject: string;
-  html: string;
-  text: string;
-}): Promise<boolean> {
-  const res = await fetch("https://api.resend.com/emails", {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${params.apiKey}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      from: params.from,
-      to: params.to,
-      subject: params.subject,
-      html: params.html,
-      text: params.text,
-    }),
-  });
-  if (!res.ok) {
-    console.error("Resend online attendance email failed:", await res.text());
-    return false;
-  }
-  return true;
-}
-
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (req.method === "OPTIONS") {
     sendJson(res, 200, { ok: true });
@@ -107,7 +39,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     return;
   }
 
-  const body = await readJsonBody(req);
+  const body = await readJsonBody<OnlineAttendanceEmailBody>(req);
   const fullName = String(body.fullName ?? "").trim();
   const email = String(body.email ?? "").trim().toLowerCase();
   const phone = String(body.phone ?? "").trim();
@@ -131,32 +63,25 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     !isValidKswAccessCode(accessCode)
   ) {
     sendJson(res, 400, {
+      sentToRegistrant: false,
+      sentToAdmins: false,
       error: "Valid online registration details and KSWXXXX access code are required.",
     });
     return;
   }
 
-  const resendApiKey = process.env.RESEND_API_KEY?.trim();
+  const { apiKey: resendApiKey, from: fromEmail, replyTo } = resolveResendConfig();
   if (!resendApiKey) {
-    sendJson(res, 200, {
+    sendJson(res, 503, {
       sentToRegistrant: false,
       sentToAdmins: false,
-      reason: "RESEND_API_KEY not configured on server.",
+      reason: "RESEND_API_KEY is not configured on the server.",
+      error: "RESEND_API_KEY is not configured on the server.",
     });
     return;
   }
 
-  const fromEmail =
-    process.env.RESEND_FROM_EMAIL?.trim() ||
-    "Korle Bu Stands in Worship <onboarding@resend.dev>";
-  const originHeader = req.headers.origin || req.headers.host;
-  const fallbackSite = originHeader
-    ? originHeader.startsWith("http")
-      ? originHeader
-      : `https://${originHeader}`
-    : DEFAULT_SITE_URL;
-  const siteUrl = (process.env.APP_SITE_URL || fallbackSite).trim();
-  const logoUrl = process.env.EMAIL_LOGO_URL?.trim();
+  const { siteUrl, logoUrl } = resolveSiteAndLogoUrls(req);
 
   const confirmationEmail = renderOnlineRegistrationConfirmationEmail({
     fullName,
@@ -187,34 +112,51 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   });
 
   // Server-enforced recipients prevent arbitrary client email injection.
-  const [sentToRegistrant, sentToAdmins] = await Promise.all([
-    dispatchResendEmail({
+  const [registrantResult, adminResult] = await Promise.all([
+    sendViaResend({
       apiKey: resendApiKey,
       from: fromEmail,
       to: [email],
       subject: confirmationEmail.subject,
       html: confirmationEmail.html,
       text: confirmationEmail.text,
-    }).catch((err) => {
-      console.error("Registrant confirmation email error:", err);
-      return false;
+      replyTo,
+      idempotencyKey: `ksw-online-reg:${accessCode}:${email}`,
     }),
-    dispatchResendEmail({
+    sendViaResend({
       apiKey: resendApiKey,
       from: fromEmail,
       to: [...ONLINE_ADMIN_ALERT_RECIPIENTS],
       subject: adminAlertEmail.subject,
       html: adminAlertEmail.html,
       text: adminAlertEmail.text,
-    }).catch((err) => {
-      console.error("Online attendance admin alert error:", err);
-      return false;
+      replyTo,
+      idempotencyKey: `ksw-online-admin:${accessCode}`,
     }),
   ]);
 
-  sendJson(res, 200, {
-    sentToRegistrant,
-    sentToAdmins,
+  if (!registrantResult.ok) {
+    console.error("Resend registrant confirmation email error:", registrantResult.error);
+  }
+  if (!adminResult.ok) {
+    console.error("Resend online admin alert error:", adminResult.error);
+  }
+
+  const statusCode = registrantResult.ok || adminResult.ok ? 200 : 502;
+
+  sendJson(res, statusCode, {
+    sentToRegistrant: registrantResult.ok,
+    sentToAdmins: adminResult.ok,
+    registrantEmailId: registrantResult.id,
+    adminEmailId: adminResult.id,
     adminRecipients: ONLINE_ADMIN_ALERT_RECIPIENTS,
+    ...(registrantResult.error ? { registrantError: registrantResult.error } : {}),
+    ...(adminResult.error ? { adminError: adminResult.error } : {}),
+    ...(statusCode !== 200
+      ? {
+          reason: registrantResult.error || adminResult.error || "Resend failed to send email.",
+          error: registrantResult.error || adminResult.error || "Resend failed to send email.",
+        }
+      : {}),
   });
 }

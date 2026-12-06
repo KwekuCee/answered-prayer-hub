@@ -4,7 +4,7 @@ import { rawSupabase, supabase } from "@/integrations/supabase/client";
 import { submitWithBackgroundSync } from "@/integrations/supabase/offlineSubmit";
 import Navbar from "@/components/Navbar";
 import WorshipLoader from "@/components/WorshipLoader";
-import { Loader2, Users, Send, MessageCircle, MapPin, X, HelpCircle, BarChart2, KeyRound, CheckCircle2, Globe } from "lucide-react";
+import { Loader2, Users, Send, MessageCircle, MapPin, X, HelpCircle, BarChart2, KeyRound, CheckCircle2 } from "lucide-react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Label } from "@/components/ui/label";
@@ -636,7 +636,7 @@ const LiveStream = () => {
                                             onClick={() => setShowOnboarding(true)}
                                             className="h-7 px-2.5 text-xs text-muted-foreground hover:text-gold"
                                         >
-                                            Switch Code / Platform
+                                            Switch Access Code
                                         </Button>
                                     </div>
                                 )}
@@ -888,24 +888,6 @@ const LiveStream = () => {
                                     maxLength={10}
                                     className="bg-background border-gold/40 h-12 text-center font-mono text-lg tracking-[0.2em] uppercase focus-visible:ring-gold"
                                 />
-                            </div>
-
-                            <div className="space-y-2">
-                                <Label htmlFor="live-stream-platform" className="text-sm font-semibold text-foreground/90 flex items-center gap-1.5">
-                                    <Globe className="w-4 h-4 text-gold" /> Watching From Platform
-                                </Label>
-                                <Select value={streamPlatform} onValueChange={setStreamPlatform}>
-                                    <SelectTrigger id="live-stream-platform" className="bg-background border-border h-11">
-                                        <SelectValue placeholder="Select platform" />
-                                    </SelectTrigger>
-                                    <SelectContent className="bg-zinc-950 border-gold/30">
-                                        {STREAM_PLATFORMS.map((platform) => (
-                                            <SelectItem key={platform} value={platform}>
-                                                {platform}
-                                            </SelectItem>
-                                        ))}
-                                    </SelectContent>
-                                </Select>
                             </div>
 
                             <div className="bg-navy-light/40 border border-gold/15 rounded-lg p-3 flex items-start gap-2.5 text-xs text-muted-foreground">

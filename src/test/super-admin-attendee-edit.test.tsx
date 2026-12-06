@@ -15,6 +15,7 @@ if (typeof globalThis.ResizeObserver === "undefined") {
 
 const mocks = vi.hoisted(() => {
   const memberUpdateCalls: Array<{ payload: any; id: string }> = [];
+  const rpcCalls: Array<{ fn: string; params: Record<string, unknown> }> = [];
   let updateResult: { data: any; error: any } = {
     data: { id: "att-1", church_id: "church-b", inviter_id: "inv-b1" },
     error: null,
@@ -49,6 +50,26 @@ const mocks = vi.hoisted(() => {
         churches: { id: "church-a", name: "Korle Bu Central", is_external: false, privacy_mode: "open" },
       },
     ],
+    profiles: [
+      {
+        id: "prof-super",
+        user_id: "super-1",
+        full_name: "Primary Super Admin",
+        email: "super@ksw.org",
+        church_id: null,
+        churches: null,
+        created_at: "2026-01-01T00:00:00Z",
+      },
+      {
+        id: "prof-admin-2",
+        user_id: "admin-2",
+        full_name: "Dansoman Church Admin",
+        email: "dansoman.admin@ksw.org",
+        church_id: "church-b",
+        churches: { name: "Dansoman Youth" },
+        created_at: "2026-01-02T00:00:00Z",
+      },
+    ],
   };
 
   const makeSelectChain = (rows: any[], singleObj?: any) => {
@@ -68,10 +89,24 @@ const mocks = vi.hoisted(() => {
     return chain;
   };
 
+  const rpc = vi.fn(async (fn: string, params: Record<string, unknown>) => {
+    rpcCalls.push({ fn, params });
+    return { data: true, error: null };
+  });
+
   const from = vi.fn((table: string) => {
     if (table === "user_roles") {
       return {
-        select: () => makeSelectChain([{ user_id: "super-1", role: "super_admin" }]),
+        select: () =>
+          makeSelectChain([
+            { user_id: "super-1", role: "super_admin" },
+            { user_id: "admin-2", role: "church_admin" },
+          ]),
+      };
+    }
+    if (table === "profiles") {
+      return {
+        select: () => makeSelectChain(fixtures.profiles),
       };
     }
     if (table === "members") {
@@ -103,6 +138,8 @@ const mocks = vi.hoisted(() => {
 
   return {
     from,
+    rpc,
+    rpcCalls,
     memberUpdateCalls,
     setUpdateResult: (next: { data: any; error: any }) => {
       updateResult = next;
@@ -123,6 +160,7 @@ vi.mock("@/integrations/supabase/client", () => ({
     })),
     removeChannel: vi.fn(),
     from: (...args: [string]) => mocks.from(...args),
+    rpc: (...args: [string, Record<string, unknown>]) => mocks.rpc(...args),
   },
 }));
 
@@ -185,6 +223,7 @@ import SuperAdminDashboard from "@/pages/SuperAdminDashboard";
 describe("SuperAdminDashboard attendee edit & church/inviter assignment", () => {
   beforeEach(() => {
     mocks.memberUpdateCalls.length = 0;
+    mocks.rpcCalls.length = 0;
     mocks.setUpdateResult({
       data: { id: "att-1", church_id: "church-b", inviter_id: "inv-b1" },
       error: null,
@@ -256,6 +295,47 @@ describe("SuperAdminDashboard attendee edit & church/inviter assignment", () => 
         church_id: "church-b",
         inviter_id: "inv-b1",
       },
+    });
+  });
+
+  it("allows deleting another administrator from System Admins while protecting the active self account", async () => {
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter>
+          <SuperAdminDashboard />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    const adminsTab = await screen.findByRole("button", { name: /System Admins/i });
+    fireEvent.click(adminsTab);
+
+    const selfDeleteBtn = await screen.findByRole("button", {
+      name: "Delete admin Primary Super Admin",
+    });
+    expect((selfDeleteBtn as HTMLButtonElement).disabled).toBe(true);
+
+    const targetDeleteBtn = screen.getByRole("button", {
+      name: "Delete admin Dansoman Church Admin",
+    });
+    expect((targetDeleteBtn as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.click(targetDeleteBtn);
+
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText("Delete Administrator")).toBeTruthy();
+    expect(within(dialog).getByText("dansoman.admin@ksw.org")).toBeTruthy();
+
+    fireEvent.click(within(dialog).getByRole("button", { name: /Confirm Delete Admin/i }));
+
+    await waitFor(() => {
+      expect(mocks.rpcCalls).toContainEqual({
+        fn: "delete_admin_user",
+        params: { target_user_id: "admin-2" },
+      });
     });
   });
 });

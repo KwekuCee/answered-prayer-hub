@@ -26,6 +26,10 @@ import { findDuplicateAttendees, hasDuplicateAttendeeContact } from "@/utils/att
 import { normalizePrivacyMode } from "@/utils/externalChurchAuth";
 import { formatInvitedByLabel } from "@/utils/registration";
 import { assignOwnChurch } from "@/lib/admin-church";
+import {
+  dispatchVercelAttendeeWelcomeEmail,
+  dispatchVercelChurchAttendeeAlert,
+} from "@/lib/vercel-alerts";
 import { buildLiveInviterCounts, enrichInvitersWithLiveCounts } from "@/utils/churchAdminFilters";
 import { createSupabaseDirectoryCaller, fetchPublicChurchesWithCache } from "@/utils/publicDirectoryCache";
 import { chunkArray, fetchAllPaginated } from "@/utils/supabasePagination";
@@ -539,13 +543,41 @@ const ChurchAdminDashboard = () => {
     }
 
     if (insertedMember?.id) {
-      supabase.functions.invoke("send-inviter-email", {
+      const selectedChurchName =
+        church?.name ||
+        churches.find((c: any) => c.id === churchId)?.name ||
+        "Registered Church";
+      const inviterDisplayName =
+        newAttendee.inviter_id === "none"
+          ? "Self-Invite"
+          : inviters.find((i: any) => i.id === newAttendee.inviter_id)?.full_name ||
+            "Church Admin";
+
+      void supabase.functions.invoke("send-inviter-email", {
         body: { memberId: insertedMember.id },
-      }).then(({ error: emailError }) => {
-        if (emailError) {
-          console.error("Church admin attendee email alert failed:", emailError);
-        }
       });
+
+      void dispatchVercelChurchAttendeeAlert({
+        churchId,
+        churchName: selectedChurchName,
+        inviterId: newAttendee.inviter_id === "none" ? null : newAttendee.inviter_id,
+        inviterName: inviterDisplayName,
+        attendees: [
+          {
+            fullName: newAttendee.full_name.trim(),
+            phone: newAttendee.phone.trim(),
+          },
+        ],
+      });
+
+      if (newAttendee.email?.trim()) {
+        void dispatchVercelAttendeeWelcomeEmail({
+          email: newAttendee.email.trim(),
+          fullName: newAttendee.full_name.trim(),
+          churchName: selectedChurchName,
+          inviterName: inviterDisplayName,
+        });
+      }
     }
 
     toast.success("Attendee registered successfully!");

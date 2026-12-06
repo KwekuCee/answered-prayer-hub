@@ -359,9 +359,65 @@ describe("Online Attendance, KSW Live Code Check-In, and Super Admin Dashboard",
       socialHandle: "@gracemensah",
       accessCode: "KSW4829",
     });
+    expect(screen.getByTestId("online-email-status").textContent?.trim()).toMatch(/Sent/i);
   });
 
-  it("verifies KSW access code on LiveStream, loads participant name & platform badge, and records attendance", async () => {
+  it("shows honest Not Sent status with Resend button when /api/online_attendance fails, then updates on retry", async () => {
+    let attempt = 0;
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.includes("/api/online_attendance")) {
+        attempt += 1;
+        const body = init?.body ? JSON.parse(String(init.body)) : {};
+        mocks.fetchCalls.push({ url, body });
+        if (attempt === 1) {
+          return new Response(
+            JSON.stringify({
+              sentToRegistrant: false,
+              sentToAdmins: false,
+              error: "Domain not verified",
+            }),
+            { status: 502, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        return new Response(JSON.stringify({ sentToRegistrant: true, sentToAdmins: true }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return new Response(JSON.stringify({}), { status: 200 });
+    }) as typeof fetch;
+
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={["/online-attendance"]}>
+          <Register defaultTab="online" />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    fireEvent.change(screen.getByLabelText(/Full Name/i), { target: { value: "Grace Mensah" } });
+    fireEvent.change(screen.getByLabelText(/Email Address/i), { target: { value: "grace@example.com" } });
+    fireEvent.change(screen.getByLabelText(/Contact Number/i), { target: { value: "+233240001122" } });
+    fireEvent.change(screen.getByLabelText(/Social Media Handle/i), { target: { value: "gracemensah" } });
+    fireEvent.change(screen.getByLabelText("Residential Address"), { target: { value: "Korle Gonno, Accra" } });
+    fireEvent.click(screen.getByRole("button", { name: /Register for Online Attendance/i }));
+
+    await screen.findByTestId("generated-ksw-code");
+    expect(screen.getByTestId("online-email-status").textContent?.trim()).toMatch(/Not Sent/i);
+
+    fireEvent.click(screen.getByRole("button", { name: /Resend/i }));
+    await waitFor(() => {
+      expect(screen.getByTestId("online-email-status").textContent?.trim()).toMatch(/^Sent$/i);
+    });
+    expect(mocks.fetchCalls).toHaveLength(2);
+  });
+
+  it("verifies KSW access code on LiveStream without Watching From Platform field and records attendance", async () => {
     const queryClient = new QueryClient({
       defaultOptions: { queries: { retry: false } },
     });
@@ -376,6 +432,8 @@ describe("Online Attendance, KSW Live Code Check-In, and Super Admin Dashboard",
 
     const dialog = await screen.findByRole("dialog");
     expect(within(dialog).getByText("Live Broadcast Check-In")).toBeTruthy();
+    expect(within(dialog).queryByText(/Watching From Platform/i)).toBeNull();
+    expect(dialog.querySelector("#live-stream-platform")).toBeNull();
 
     const codeInput = within(dialog).getByLabelText(/KSW 4-Digit Code/i);
     fireEvent.change(codeInput, { target: { value: "4829" } });

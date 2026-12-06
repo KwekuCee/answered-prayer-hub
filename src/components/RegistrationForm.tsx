@@ -42,6 +42,10 @@ import {
   validateImportedContacts,
   type ImportedPhonebookContact,
 } from "@/utils/phonebookImport";
+import {
+  dispatchVercelAttendeeWelcomeEmail,
+  dispatchVercelChurchAttendeeAlert,
+} from "@/lib/vercel-alerts";
 
 interface BatchSubmitSummary {
   count: number;
@@ -371,18 +375,30 @@ const RegistrationForm = () => {
         totalSkippedDuplicatesCount += chunkSkipped;
       }
 
+      const selectedChurchName =
+        churchOptions.find((church) => church.id === target.churchId)?.name ||
+        inviterObj?.church_name ||
+        "Registered Church";
+      const inviterDisplayName = target.isSelfInvite
+        ? "Self-Invite"
+        : inviterObj?.full_name || "Selected Inviter";
+
       if (queuedChunks > 0) {
         if (allReturnedIds.length > 0) {
           void queryClient.invalidateQueries({ queryKey: ["all-attendees"] });
           void queryClient.invalidateQueries({ queryKey: ["attendees"] });
           void queryClient.invalidateQueries({ queryKey: ["inviters"] });
           void queryClient.invalidateQueries({ queryKey: ["all-inviters"] });
-          const { error: partialEmailError } = await supabase.functions.invoke("send-inviter-email", {
+          void supabase.functions.invoke("send-inviter-email", {
             body: { memberIds: allReturnedIds },
           });
-          if (partialEmailError) {
-            console.error("Partial batch notification email failed:", partialEmailError);
-          }
+          void dispatchVercelChurchAttendeeAlert({
+            churchId: target.churchId,
+            churchName: selectedChurchName,
+            inviterId: target.inviterId,
+            inviterName: inviterDisplayName,
+            attendees: cleanContacts.slice(0, Math.max(1, totalInsertedCount || allReturnedIds.length)),
+          });
         }
         toast.success(
           totalInsertedCount > 0
@@ -407,13 +423,17 @@ const RegistrationForm = () => {
       void queryClient.invalidateQueries({ queryKey: ["inviters"] });
       void queryClient.invalidateQueries({ queryKey: ["all-inviters"] });
 
-      if (allReturnedIds.length > 0) {
-        const { error: emailError } = await supabase.functions.invoke("send-inviter-email", {
+      if (allReturnedIds.length > 0 || totalInsertedCount > 0) {
+        void supabase.functions.invoke("send-inviter-email", {
           body: { memberIds: allReturnedIds },
         });
-        if (emailError) {
-          console.error("Batch notification email failed:", emailError);
-        }
+        void dispatchVercelChurchAttendeeAlert({
+          churchId: target.churchId,
+          churchName: selectedChurchName,
+          inviterId: target.inviterId,
+          inviterName: inviterDisplayName,
+          attendees: cleanContacts,
+        });
       }
 
       if (totalInsertedCount === 0 && totalSkippedDuplicatesCount > 0) {
@@ -498,44 +518,44 @@ const RegistrationForm = () => {
       void queryClient.invalidateQueries({ queryKey: ["all-attendees"] });
       void queryClient.invalidateQueries({ queryKey: ["attendees"] });
 
-      const { error: emailError } = await supabase.functions.invoke("send-inviter-email", {
+      const inviterObj = target.inviterId
+        ? inviters.find((inv) => inv.id === target.inviterId)
+        : null;
+      const selectedChurchName =
+        churchOptions.find((church) => church.id === target.churchId)?.name ||
+        inviterObj?.church_name ||
+        "Registered Church";
+      const inviterDisplayName = target.isSelfInvite
+        ? "Self-Invite"
+        : inviterObj?.full_name || "Selected Inviter";
+
+      void supabase.functions.invoke("send-inviter-email", {
         body: { memberId: insertedMember.id },
       });
 
-      if (emailError) {
-        console.error("Inviter email notification failed:", emailError);
-      }
+      const alertPromise = dispatchVercelChurchAttendeeAlert({
+        churchId: target.churchId,
+        churchName: selectedChurchName,
+        inviterId: target.inviterId,
+        inviterName: inviterDisplayName,
+        attendees: [
+          {
+            fullName: form.fullName.trim(),
+            phone: form.phone.trim(),
+          },
+        ],
+      });
 
-      // 1. Direct synchronous frontend welcome email dispatch via Secure Vercel Proxy
-      if (form.email.trim()) {
-        try {
-          const welcomeResponse = await fetch("/api/send_prayer_mail", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              from: "Korle Bu Stands in Worship",
-              to: [form.email.trim()],
-              subject: "Welcome to Korle Bu Stands in Worship!",
-              html: `
-                <div style="max-width: 600px; margin: 0 auto; background-color: #ffffff; border-radius: 12px; padding: 40px; box-shadow: 0 4px 20px rgba(0,0,0,0.05); font-family: sans-serif; text-align: center; color: #0a1128;">
-                  <div style="margin-bottom: 30px;">
-                      <img src="https://answered-prayer-hub.web.app/logo.png" alt="Korle Bu Stands in Worship" style="max-height: 100px; width: auto; border-radius: 12px; margin: 0 auto; display: block;" onerror="this.src='https://placehold.co/100x100/0a1128/bf953f?text=KB'" />
-                  </div>
-                  <h1 style="color: #bf953f; font-size: 28px;">Welcome, ${form.fullName.trim()}!</h1>
-                  <p style="font-size: 16px; color: #334155; line-height: 1.6; margin-bottom: 30px;">We are absolutely thrilled to have you with us.</p>
-                </div>
-              `,
-            }),
-          });
-          const rawWelcome = await welcomeResponse.text();
-          let d;
-          try { d = JSON.parse(rawWelcome); } catch { d = rawWelcome; }
+      const welcomePromise = form.email.trim()
+        ? dispatchVercelAttendeeWelcomeEmail({
+            email: form.email.trim(),
+            fullName: form.fullName.trim(),
+            churchName: selectedChurchName,
+            inviterName: inviterDisplayName,
+          })
+        : Promise.resolve({ ok: true });
 
-          if (!welcomeResponse.ok) console.error("Gmail SMTP rejected welcome email via proxy:", d);
-        } catch (fetchErr) {
-          console.error("Network proxy failed calling Gmail SMTP:", fetchErr);
-        }
-      }
+      await Promise.allSettled([alertPromise, welcomePromise]);
 
       toast.success("Registration successful! Save your QR Code.");
       setRegisteredMember({ id: insertedMember.id, name: form.fullName });

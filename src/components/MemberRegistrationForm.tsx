@@ -14,6 +14,10 @@ import {
   getCachedPublicInviters,
 } from "@/utils/publicDirectoryCache";
 import { formatMemberRegistrationError } from "@/utils/registration";
+import {
+  dispatchVercelAttendeeWelcomeEmail,
+  dispatchVercelChurchAttendeeAlert,
+} from "@/lib/vercel-alerts";
 
 const MemberRegistrationForm = () => {
   const queryClient = useQueryClient();
@@ -105,13 +109,34 @@ const MemberRegistrationForm = () => {
       void queryClient.invalidateQueries({ queryKey: ["all-attendees"] });
       void queryClient.invalidateQueries({ queryKey: ["attendees"] });
 
-      const { error: emailError } = await supabase.functions.invoke("send-inviter-email", {
+      const churchName = (inviter.churches as any)?.name || "Registered Church";
+
+      void supabase.functions.invoke("send-inviter-email", {
         body: { memberId: String(syncResult.data) },
       });
 
-      if (emailError) {
-        console.error("Inviter email notification failed:", emailError);
-      }
+      await Promise.allSettled([
+        dispatchVercelChurchAttendeeAlert({
+          churchId: inviter.church_id,
+          churchName,
+          inviterId: form.inviterId,
+          inviterName: inviter.full_name,
+          attendees: [
+            {
+              fullName: form.fullName.trim(),
+              phone: form.phone.trim(),
+            },
+          ],
+        }),
+        form.email.trim()
+          ? dispatchVercelAttendeeWelcomeEmail({
+              email: form.email.trim(),
+              fullName: form.fullName.trim(),
+              churchName,
+              inviterName: inviter.full_name,
+            })
+          : Promise.resolve({ ok: true }),
+      ]);
 
       toast.success("Registration successful! Welcome to Korle Bu Stands in Worship.");
       setForm({ fullName: "", email: "", phone: "", occupation: "", location: "", birthMonth: "", birthDay: "", inviterId: "" });

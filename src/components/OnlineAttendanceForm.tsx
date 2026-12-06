@@ -2,13 +2,14 @@ import { useState } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import {
+  AlertCircle,
   CheckCircle2,
   Copy,
   Globe,
   Loader2,
   MailCheck,
   Radio,
-  Sparkles,
+  RefreshCw,
 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -32,6 +33,7 @@ import {
   extractPlatformFromSearch,
   validateOnlineRegistrationInput,
 } from "@/utils/onlineAttendance";
+import { dispatchOnlineAttendanceEmails } from "@/lib/vercel-alerts";
 
 interface RegistrationSuccessData {
   id: string;
@@ -39,11 +41,15 @@ interface RegistrationSuccessData {
   email: string;
   phone: string;
   residentialAddress: string;
+  latitude: number | null;
+  longitude: number | null;
   socialPlatform: string;
   socialHandle: string;
   preferredStreamPlatform: string;
+  prayerExpectation: string | null;
   accessCode: string;
   emailDispatched: boolean;
+  emailError?: string;
 }
 
 export const OnlineAttendanceForm = () => {
@@ -67,6 +73,7 @@ export const OnlineAttendanceForm = () => {
     useState<string>(initialPlatform);
   const [prayerExpectation, setPrayerExpectation] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [resendingEmail, setResendingEmail] = useState(false);
   const [successData, setSuccessData] =
     useState<RegistrationSuccessData | null>(null);
 
@@ -117,7 +124,8 @@ export const OnlineAttendanceForm = () => {
         throw new Error(error.message || "Could not complete online registration.");
       }
 
-      const payload = (rpcData || {}) as {
+      const unwrapped = Array.isArray(rpcData) ? rpcData[0] : rpcData;
+      const payload = (unwrapped || {}) as {
         id?: string;
         access_code?: string;
         full_name?: string;
@@ -128,34 +136,24 @@ export const OnlineAttendanceForm = () => {
         throw new Error("Registration saved without an access code. Please contact support.");
       }
 
-      let emailDispatched = false;
-      try {
-        const emailRes = await fetch("/api/online_attendance", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            fullName: clean.fullName,
-            email: clean.email,
-            phone: clean.phone,
-            residentialAddress: clean.residentialAddress,
-            latitude: clean.latitude,
-            longitude: clean.longitude,
-            socialPlatform: clean.socialPlatform,
-            socialHandle: clean.socialHandle,
-            preferredStreamPlatform: clean.preferredStreamPlatform,
-            prayerExpectation: clean.prayerExpectation,
-            accessCode,
-          }),
-        });
-        if (emailRes.ok) {
-          const emailJson = (await emailRes.json().catch(() => ({}))) as {
-            sentToRegistrant?: boolean;
-          };
-          emailDispatched = Boolean(emailJson.sentToRegistrant);
-        }
-      } catch {
-        // Keep confirmation non-blocking when local Vite preview lacks Vercel /api runtime
-      }
+      const emailResult = await dispatchOnlineAttendanceEmails({
+        fullName: clean.fullName,
+        email: clean.email,
+        phone: clean.phone,
+        residentialAddress: clean.residentialAddress,
+        latitude: clean.latitude,
+        longitude: clean.longitude,
+        socialPlatform: clean.socialPlatform,
+        socialHandle: clean.socialHandle,
+        preferredStreamPlatform: clean.preferredStreamPlatform,
+        prayerExpectation: clean.prayerExpectation,
+        accessCode,
+      });
+
+      const emailDispatched = emailResult.sentToRegistrant;
+      const emailError = !emailDispatched
+        ? emailResult.registrantError || emailResult.error || emailResult.reason
+        : undefined;
 
       setSuccessData({
         id: payload.id || "",
@@ -163,17 +161,26 @@ export const OnlineAttendanceForm = () => {
         email: clean.email,
         phone: clean.phone,
         residentialAddress: clean.residentialAddress,
+        latitude: clean.latitude,
+        longitude: clean.longitude,
         socialPlatform: clean.socialPlatform,
         socialHandle: clean.socialHandle,
         preferredStreamPlatform: clean.preferredStreamPlatform,
+        prayerExpectation: clean.prayerExpectation,
         accessCode,
         emailDispatched,
+        emailError,
       });
 
       void queryClient.invalidateQueries({ queryKey: ["online-registrants"] });
       toast.success(
         `Registration confirmed! Your KSW Live Code is ${accessCode}.`,
       );
+      if (!emailDispatched) {
+        toast.warning(
+          `Your seat and code (${accessCode}) are confirmed, but the confirmation email could not be delivered right now.${emailError ? ` (${emailError})` : ""}`,
+        );
+      }
     } catch (err) {
       toast.error(
         err instanceof Error
@@ -194,6 +201,41 @@ export const OnlineAttendanceForm = () => {
     }
   };
 
+  const handleResendConfirmation = async () => {
+    if (!successData || resendingEmail) return;
+    setResendingEmail(true);
+    try {
+      const emailResult = await dispatchOnlineAttendanceEmails({
+        fullName: successData.fullName,
+        email: successData.email,
+        phone: successData.phone,
+        residentialAddress: successData.residentialAddress,
+        latitude: successData.latitude,
+        longitude: successData.longitude,
+        socialPlatform: successData.socialPlatform,
+        socialHandle: successData.socialHandle,
+        preferredStreamPlatform: successData.preferredStreamPlatform,
+        prayerExpectation: successData.prayerExpectation,
+        accessCode: successData.accessCode,
+      });
+      if (emailResult.sentToRegistrant) {
+        setSuccessData((prev) =>
+          prev ? { ...prev, emailDispatched: true, emailError: undefined } : prev,
+        );
+        toast.success(`Confirmation email sent to ${successData.email}.`);
+      } else {
+        const errMsg =
+          emailResult.registrantError || emailResult.error || emailResult.reason || "Email delivery failed.";
+        setSuccessData((prev) =>
+          prev ? { ...prev, emailError: errMsg } : prev,
+        );
+        toast.error(errMsg);
+      }
+    } finally {
+      setResendingEmail(false);
+    }
+  };
+
   if (successData) {
     return (
       <div className="text-center py-6 space-y-6 animate-fade-up">
@@ -203,7 +245,7 @@ export const OnlineAttendanceForm = () => {
 
         <div className="space-y-2">
           <div className="inline-flex items-center gap-1.5 rounded-full bg-gold/15 border border-gold/30 px-3 py-1 text-[11px] font-semibold uppercase tracking-widest text-gold">
-            <Sparkles className="h-3.5 w-3.5" /> Confirmed Online Attendee
+            <CheckCircle2 className="h-3.5 w-3.5" /> Confirmed Online Attendee
           </div>
           <h3 className="text-2xl sm:text-3xl font-display font-bold text-foreground">
             Congratulations, {successData.fullName}!
@@ -239,10 +281,36 @@ export const OnlineAttendanceForm = () => {
 
         <div className="max-w-md mx-auto rounded-2xl border border-border/50 bg-background/50 p-4 text-left text-xs space-y-2 font-body">
           <div className="flex items-center justify-between gap-2 border-b border-border/30 pb-2">
-            <span className="text-muted-foreground">Email Alert:</span>
-            <span className="font-semibold text-emerald-400 flex items-center gap-1">
-              <MailCheck className="h-3.5 w-3.5" /> Confirmed
-            </span>
+            <span className="text-muted-foreground">Confirmation Email:</span>
+            {successData.emailDispatched ? (
+              <span
+                data-testid="online-email-status"
+                className="font-semibold text-emerald-400 flex items-center gap-1"
+              >
+                <MailCheck className="h-3.5 w-3.5" /> Sent
+              </span>
+            ) : (
+              <div className="flex items-center gap-2">
+                <span
+                  data-testid="online-email-status"
+                  className="font-semibold text-amber-400 flex items-center gap-1"
+                  title={successData.emailError}
+                >
+                  <AlertCircle className="h-3.5 w-3.5" /> Not Sent
+                </span>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  onClick={handleResendConfirmation}
+                  disabled={resendingEmail}
+                  className="h-6 px-2 text-[11px] text-gold hover:bg-gold/10 gap-1"
+                >
+                  <RefreshCw className={`h-3 w-3 ${resendingEmail ? "animate-spin" : ""}`} />
+                  Resend
+                </Button>
+              </div>
+            )}
           </div>
           <div className="flex items-center justify-between gap-2 border-b border-border/30 pb-2">
             <span className="text-muted-foreground">Social Handle:</span>

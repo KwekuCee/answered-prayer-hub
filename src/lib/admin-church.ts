@@ -47,3 +47,61 @@ export async function assignChurchAdminRole(userId: string) {
   }
   return data;
 }
+
+export interface DeleteAdminAccountParams {
+  userId: string;
+  profileId: string;
+  currentUserId?: string | null;
+}
+
+export async function deleteAdminAccount({
+  userId,
+  profileId,
+  currentUserId,
+}: DeleteAdminAccountParams) {
+  if (!userId || !profileId) {
+    throw new Error("Select an administrator to delete.");
+  }
+  if (currentUserId && userId === currentUserId) {
+    throw new Error("You cannot delete your own active administrator account.");
+  }
+
+  const { error: rpcError } = await supabase.rpc("delete_admin_user", {
+    target_user_id: userId,
+  });
+
+  if (!rpcError) {
+    return { deletedUserId: userId, deletedProfileId: profileId, viaRpc: true };
+  }
+
+  const rpcMessage = rpcError.message || "";
+  const isMissingRpc =
+    (rpcError as { code?: string }).code === "PGRST202" ||
+    /could not find the function|does not exist/i.test(rpcMessage);
+
+  if (!isMissingRpc) {
+    throw rpcError;
+  }
+
+  const { error: rolesError } = await supabase
+    .from("user_roles")
+    .delete()
+    .eq("user_id", userId);
+  if (rolesError) throw rolesError;
+
+  const { data: deletedProfile, error: profileError } = await supabase
+    .from("profiles")
+    .delete()
+    .eq("id", profileId)
+    .select("id")
+    .maybeSingle();
+
+  if (profileError) throw profileError;
+  if (!deletedProfile || deletedProfile.id !== profileId) {
+    throw new Error(
+      "The administrator account could not be deleted. Check your super admin permissions.",
+    );
+  }
+
+  return { deletedUserId: userId, deletedProfileId: profileId, viaRpc: false };
+}

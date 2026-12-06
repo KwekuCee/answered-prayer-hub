@@ -1,56 +1,19 @@
-import type { IncomingMessage, ServerResponse } from "node:http";
-import { expandForwardRecipients } from "../src/utils/churchAlertEmail";
+import {
+  expandForwardRecipients,
+  readJsonBody,
+  resolveResendConfig,
+  sendJson,
+  sendViaResend,
+  type VercelRequest,
+  type VercelResponse,
+} from "./_shared.js";
 
-interface VercelRequest extends IncomingMessage {
-  body?: unknown;
-}
-
-interface VercelResponse extends ServerResponse {
-  status: (code: number) => VercelResponse;
-  json: (payload: unknown) => void;
-}
-
-interface MailRequestBody {
+interface MailRequestBody extends Record<string, unknown> {
   to?: string | string[];
   subject?: string;
   html?: string;
   text?: string;
-  from?: string;
   replyTo?: string | string[];
-}
-
-function sendJson(res: VercelResponse, statusCode: number, payload: unknown) {
-  if (typeof res.status === "function" && typeof res.json === "function") {
-    res.status(statusCode).json(payload);
-    return;
-  }
-  res.statusCode = statusCode;
-  res.setHeader("Content-Type", "application/json");
-  res.end(JSON.stringify(payload));
-}
-
-async function readJsonBody(req: VercelRequest): Promise<MailRequestBody> {
-  if (req.body && typeof req.body === "object") {
-    return req.body as MailRequestBody;
-  }
-  if (typeof req.body === "string") {
-    try {
-      return JSON.parse(req.body) as MailRequestBody;
-    } catch {
-      return {};
-    }
-  }
-  const chunks: Buffer[] = [];
-  for await (const chunk of req) {
-    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
-  }
-  const raw = Buffer.concat(chunks).toString("utf8");
-  if (!raw.trim()) return {};
-  try {
-    return JSON.parse(raw) as MailRequestBody;
-  } catch {
-    return {};
-  }
 }
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
@@ -64,16 +27,18 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     return;
   }
 
-  const resendApiKey = process.env.RESEND_API_KEY?.trim();
+  const { apiKey: resendApiKey, from: fromEmail, replyTo: defaultReplyTo } =
+    resolveResendConfig();
   if (!resendApiKey) {
-    sendJson(res, 200, {
+    sendJson(res, 503, {
       sent: false,
-      reason: "RESEND_API_KEY not configured on server.",
+      reason: "RESEND_API_KEY is not configured on the server.",
+      error: "RESEND_API_KEY is not configured on the server.",
     });
     return;
   }
 
-  const body = await readJsonBody(req);
+  const body = await readJsonBody<MailRequestBody>(req);
   const rawRecipients = Array.isArray(body.to)
     ? body.to
     : typeof body.to === "string"
@@ -82,8 +47,6 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
   const to = expandForwardRecipients(
     rawRecipients.map((email) => String(email ?? "").trim()).filter(Boolean),
-    process.env.PROGRAMS_EMAIL,
-    process.env.PROGRAMS_FORWARD_EMAIL,
   );
 
   const subject = String(body.subject ?? "").replace(/[\r\n]+/g, " ").trim();
@@ -95,38 +58,23 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     return;
   }
 
-  const configuredFrom =
-    process.env.RESEND_FROM_EMAIL?.trim() ||
-    "Korle Bu Stands in Worship <onboarding@resend.dev>";
+  const result = await sendViaResend({
+    apiKey: resendApiKey,
+    from: fromEmail,
+    to,
+    subject,
+    html,
+    text,
+    replyTo: body.replyTo ?? defaultReplyTo,
+  });
 
-  try {
-    const resendRes = await fetch("https://api.resend.com/emails", {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${resendApiKey}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        from: configuredFrom,
-        to,
-        subject,
-        ...(html ? { html } : {}),
-        ...(text ? { text } : {}),
-        ...(body.replyTo ? { reply_to: body.replyTo } : {}),
-      }),
-    });
-
-    const data = await resendRes.json().catch(() => ({}));
-    if (!resendRes.ok) {
-      sendJson(res, resendRes.status, { sent: false, error: data });
-      return;
-    }
-
-    sendJson(res, 200, { sent: true, data });
-  } catch (error) {
-    sendJson(res, 502, {
+  if (!result.ok) {
+    sendJson(res, result.statusCode ?? 502, {
       sent: false,
-      error: error instanceof Error ? error.message : "Failed to dispatch email",
+      error: result.error || "Failed to dispatch email",
     });
+    return;
   }
+
+  sendJson(res, 200, { sent: true, id: result.id });
 }
