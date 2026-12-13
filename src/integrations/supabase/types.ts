@@ -622,6 +622,104 @@ export type Database = {
         }
         Relationships: []
       }
+      sms_broadcasts: {
+        Row: {
+          id: string
+          title: string
+          message_template: string
+          target_link: string
+          sender_id: string
+          provider: string
+          total_recipients: number
+          successful_count: number
+          failed_count: number
+          created_by: string | null
+          church_id: string | null
+          status: string
+          created_at: string
+          completed_at: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          id?: string
+          title: string
+          message_template: string
+          target_link: string
+          sender_id?: string
+          provider?: string
+          total_recipients?: number
+          successful_count?: number
+          failed_count?: number
+          created_by?: string | null
+          church_id?: string | null
+          status?: string
+          created_at?: string
+          completed_at?: string | null
+        }
+        Update: {
+          id?: string
+          title?: string
+          message_template?: string
+          target_link?: string
+          sender_id?: string
+          provider?: string
+          total_recipients?: number
+          successful_count?: number
+          failed_count?: number
+          created_by?: string | null
+          church_id?: string | null
+          status?: string
+          created_at?: string
+          completed_at?: string | null
+        }
+        Relationships: []
+      }
+      sms_messages: {
+        Row: {
+          id: string
+          broadcast_id: string | null
+          attendee_id: string | null
+          attendee_name: string | null
+          phone_raw: string
+          phone_e164: string
+          rendered_message: string
+          status: string
+          provider_message_id: string | null
+          error_message: string | null
+          sent_at: string | null
+          created_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          id?: string
+          broadcast_id?: string | null
+          attendee_id?: string | null
+          attendee_name?: string | null
+          phone_raw: string
+          phone_e164?: string
+          rendered_message: string
+          status?: string
+          provider_message_id?: string | null
+          error_message?: string | null
+          sent_at?: string | null
+          created_at?: string
+        }
+        Update: {
+          id?: string
+          broadcast_id?: string | null
+          attendee_id?: string | null
+          attendee_name?: string | null
+          phone_raw?: string
+          phone_e164?: string
+          rendered_message?: string
+          status?: string
+          provider_message_id?: string | null
+          error_message?: string | null
+          sent_at?: string | null
+          created_at?: string
+        }
+        Relationships: []
+      }
     }
     Views: {
       [_ in never]: never

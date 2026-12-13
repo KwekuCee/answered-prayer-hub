@@ -1157,3 +1157,364 @@ export function renderOnlineCountdownReminderEmail(params: {
 
   return { subject, html, text };
 }
+
+export async function patchSupabaseJson<T>(
+  supabaseUrl: string,
+  apiKey: string,
+  restPath: string,
+  body: unknown,
+  prefer = "return=representation",
+): Promise<{ ok: boolean; status: number; data: T | null; errorText?: string }> {
+  const res = await fetch(`${supabaseUrl.replace(/\/$/, "")}/rest/v1/${restPath}`, {
+    method: "PATCH",
+    headers: {
+      apikey: apiKey,
+      Authorization: `Bearer ${apiKey}`,
+      "Content-Type": "application/json",
+      Accept: "application/json",
+      Prefer: prefer,
+    },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) {
+    return { ok: false, status: res.status, data: null, errorText: await res.text().catch(() => "") };
+  }
+  const text = await res.text();
+  if (!text.trim()) {
+    return { ok: true, status: res.status, data: null };
+  }
+  return { ok: true, status: res.status, data: JSON.parse(text) as T };
+}
+
+export async function authorizeSmsAdminRequest(params: {
+  req: VercelRequest;
+  supabaseUrl: string;
+  serviceRoleKey: string;
+  anonKey: string;
+}): Promise<
+  | {
+      authorized: true;
+      userId: string;
+      role: "super_admin" | "church_admin";
+      churchId: string | null;
+      bearerToken: string;
+    }
+  | { authorized: false; status: number; error: string }
+> {
+  const { req, supabaseUrl, serviceRoleKey, anonKey } = params;
+  const authHeader = String(req.headers.authorization ?? "").trim();
+  const bearerToken = authHeader.toLowerCase().startsWith("bearer ")
+    ? authHeader.slice(7).trim()
+    : "";
+
+  if (!bearerToken) {
+    return { authorized: false, status: 401, error: "Authorization token required." };
+  }
+
+  const verifyKey = serviceRoleKey || anonKey;
+  if (!supabaseUrl || !verifyKey) {
+    return { authorized: false, status: 503, error: "Supabase auth verification is not configured." };
+  }
+
+  try {
+    const userRes = await fetch(`${supabaseUrl}/auth/v1/user`, {
+      headers: {
+        apikey: verifyKey,
+        Authorization: `Bearer ${bearerToken}`,
+      },
+    });
+    if (!userRes.ok) {
+      return { authorized: false, status: 401, error: "Invalid or expired session token." };
+    }
+    const userPayload = (await userRes.json()) as { id?: string };
+    const userId = String(userPayload?.id ?? "").trim();
+    if (!userId) {
+      return { authorized: false, status: 401, error: "Invalid user identity." };
+    }
+
+    const queryKey = serviceRoleKey || bearerToken;
+    const rolesRes = await fetch(
+      `${supabaseUrl}/rest/v1/user_roles?user_id=eq.${encodeURIComponent(userId)}&select=role`,
+      {
+        headers: {
+          apikey: serviceRoleKey || anonKey,
+          Authorization: `Bearer ${queryKey}`,
+          Accept: "application/json",
+        },
+      },
+    );
+    if (!rolesRes.ok) {
+      return { authorized: false, status: 403, error: "Unable to verify administrator role." };
+    }
+    const roleRows = (await rolesRes.json()) as Array<{ role?: string }>;
+    const roles = new Set(roleRows.map((r) => String(r.role ?? "")));
+
+    if (roles.has("super_admin")) {
+      return { authorized: true, userId, role: "super_admin", churchId: null, bearerToken };
+    }
+
+    if (roles.has("church_admin")) {
+      const profRes = await fetch(
+        `${supabaseUrl}/rest/v1/profiles?user_id=eq.${encodeURIComponent(userId)}&select=church_id&limit=1`,
+        {
+          headers: {
+            apikey: serviceRoleKey || anonKey,
+            Authorization: `Bearer ${queryKey}`,
+            Accept: "application/json",
+          },
+        },
+      );
+      const profRows = profRes.ok
+        ? ((await profRes.json()) as Array<{ church_id?: string | null }>)
+        : [];
+      const churchId = profRows?.[0]?.church_id ? String(profRows[0].church_id) : null;
+      if (!churchId) {
+        return {
+          authorized: false,
+          status: 403,
+          error: "Your church administrator account is not linked to a church yet.",
+        };
+      }
+      return { authorized: true, userId, role: "church_admin", churchId, bearerToken };
+    }
+
+    return { authorized: false, status: 403, error: "Administrator privileges required." };
+  } catch {
+    return { authorized: false, status: 401, error: "Authentication verification failed." };
+  }
+}
+
+export function normalizeServerPhoneToE164(rawInput: unknown): {
+  ok: boolean;
+  raw: string;
+  e164: string;
+  error?: string;
+} {
+  const raw = String(rawInput ?? "").trim();
+  if (!raw) return { ok: false, raw, e164: "", error: "Invalid Phone" };
+
+  const stripped = raw.replace(/[^\d+]/g, "");
+  if (!stripped) return { ok: false, raw, e164: "", error: "Invalid Phone" };
+
+  const hasPlus = stripped.startsWith("+");
+  const digitsOnly = stripped.replace(/\+/g, "");
+  if (!/^\d+$/.test(digitsOnly)) {
+    return { ok: false, raw, e164: "", error: "Invalid Phone" };
+  }
+
+  if (!hasPlus && digitsOnly.startsWith("00") && digitsOnly.length >= 10 && digitsOnly.length <= 17) {
+    const intl = digitsOnly.slice(2);
+    if (intl.startsWith("2330") && intl.length === 13) {
+      return { ok: true, raw, e164: `+233${intl.slice(4)}` };
+    }
+    if (intl.startsWith("233") && intl.length !== 12) {
+      return { ok: false, raw, e164: "", error: "Invalid Phone" };
+    }
+    if (!intl.startsWith("0") && intl.length >= 8 && intl.length <= 15) {
+      return { ok: true, raw, e164: `+${intl}` };
+    }
+    return { ok: false, raw, e164: "", error: "Invalid Phone" };
+  }
+
+  if (!hasPlus && /^0[1-9]\d{8}$/.test(digitsOnly)) {
+    return { ok: true, raw, e164: `+233${digitsOnly.slice(1)}` };
+  }
+
+  if (/^2330[1-9]\d{8}$/.test(digitsOnly)) {
+    return { ok: true, raw, e164: `+233${digitsOnly.slice(4)}` };
+  }
+
+  if (digitsOnly.startsWith("233")) {
+    if (/^233[1-9]\d{8}$/.test(digitsOnly)) {
+      return { ok: true, raw, e164: `+${digitsOnly}` };
+    }
+    return { ok: false, raw, e164: "", error: "Invalid Phone" };
+  }
+
+  if (hasPlus) {
+    if (/^[1-9]\d{7,14}$/.test(digitsOnly)) {
+      return { ok: true, raw, e164: `+${digitsOnly}` };
+    }
+    return { ok: false, raw, e164: "", error: "Invalid Phone" };
+  }
+
+  if (/^[1-9]\d{10,14}$/.test(digitsOnly)) {
+    return { ok: true, raw, e164: `+${digitsOnly}` };
+  }
+
+  return { ok: false, raw, e164: "", error: "Invalid Phone" };
+}
+
+export function formatServerBmsRecipient(e164: string): string {
+  const clean = String(e164 ?? "").trim();
+  if (/^\+233[1-9]\d{8}$/.test(clean)) {
+    return `0${clean.slice(4)}`;
+  }
+  return clean.replace(/^\+/, "");
+}
+
+export function validateServerHttpUrl(rawUrl: unknown): {
+  ok: boolean;
+  url: string;
+  error?: string;
+} {
+  const trimmed = String(rawUrl ?? "").trim();
+  if (!trimmed) {
+    return { ok: false, url: "", error: "Target stream or broadcast link is required." };
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+      return { ok: false, url: "", error: "Target link must use https:// or http://." };
+    }
+    return { ok: true, url: parsed.toString() };
+  } catch {
+    return { ok: false, url: "", error: "Invalid target URL." };
+  }
+}
+
+export function renderServerSmsTemplate(
+  template: string,
+  variables: { name?: string; link?: string; code?: string; church?: string },
+): string {
+  const name = String(variables.name ?? "").trim() || "Friend";
+  const link = String(variables.link ?? "").trim();
+  const code = String(variables.code ?? "").trim() || "KSW-LIVE";
+  const church = String(variables.church ?? "").trim() || "Korle Bu Stands in Worship";
+  return String(template ?? "")
+    .replace(/\{\{\s*name\s*\}\}/gi, name)
+    .replace(/\{\{\s*link\s*\}\}/gi, link)
+    .replace(/\{\{\s*code\s*\}\}/gi, code)
+    .replace(/\{\{\s*church\s*\}\}/gi, church);
+}
+
+export function generateServerKswCode(): string {
+  const num = Math.floor(Math.random() * 10000);
+  return `KSW${String(num).padStart(4, "0")}`;
+}
+
+export const DEFAULT_BMS_SENDER_ID = "KSW2026";
+export const DEFAULT_BMS_SMS_API_URL = "https://api.mnotify.com/api/sms/quick";
+
+export function resolveBmsSmsConfig():
+  | {
+      ok: true;
+      apiKey: string;
+      senderId: string;
+      apiUrl: string;
+    }
+  | {
+      ok: false;
+      error: string;
+      missingEnvVars: string[];
+    } {
+  const apiKey = cleanEnvValue(process.env.BMS_SMS_API_KEY);
+  const senderId = (cleanEnvValue(process.env.BMS_SMS_SENDER_ID) || DEFAULT_BMS_SENDER_ID).slice(0, 11);
+  const rawUrl = cleanEnvValue(process.env.BMS_SMS_API_URL) || DEFAULT_BMS_SMS_API_URL;
+
+  if (!apiKey) {
+    return {
+      ok: false,
+      error: "BMS SMS API key is not configured on the server. Set BMS_SMS_API_KEY in Vercel.",
+      missingEnvVars: ["BMS_SMS_API_KEY"],
+    };
+  }
+
+  return {
+    ok: true,
+    apiKey,
+    senderId,
+    apiUrl: rawUrl,
+  };
+}
+
+export async function dispatchSingleBmsSmsMessage(params: {
+  config: Extract<ReturnType<typeof resolveBmsSmsConfig>, { ok: true }>;
+  toE164: string;
+  message: string;
+}): Promise<{
+  ok: boolean;
+  statusCode: number;
+  providerMessageId?: string;
+  error?: string;
+}> {
+  const { config, toE164, message } = params;
+  const recipient = formatServerBmsRecipient(toE164);
+
+  let endpoint: URL;
+  try {
+    endpoint = new URL(config.apiUrl);
+    if (!endpoint.searchParams.has("key")) {
+      endpoint.searchParams.set("key", config.apiKey);
+    }
+  } catch {
+    return {
+      ok: false,
+      statusCode: 500,
+      error: "Invalid BMS_SMS_API_URL configuration.",
+    };
+  }
+
+  try {
+    const response = await fetch(endpoint.toString(), {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json",
+        Authorization: `Bearer ${config.apiKey}`,
+      },
+      body: JSON.stringify({
+        recipient: [recipient],
+        sender: config.senderId,
+        message,
+        is_schedule: false,
+      }),
+      signal: AbortSignal.timeout(15_000),
+    });
+
+    const payload = (await response.json().catch(() => ({}))) as {
+      status?: string;
+      code?: string | number;
+      message?: string;
+      error?: string;
+      summary?: {
+        _id?: string;
+        campaign_id?: string;
+      };
+    };
+
+    const payloadStatus = String(payload?.status ?? "").toLowerCase();
+    const isRejected =
+      !response.ok ||
+      payloadStatus === "error" ||
+      payloadStatus === "failed" ||
+      Boolean(payload?.error);
+
+    if (isRejected) {
+      return {
+        ok: false,
+        statusCode: response.ok ? 400 : response.status,
+        error:
+          payload?.message ||
+          payload?.error ||
+          `BMS SMS error HTTP ${response.status}`,
+      };
+    }
+
+    return {
+      ok: true,
+      statusCode: response.status,
+      providerMessageId:
+        payload?.summary?._id ||
+        payload?.summary?.campaign_id ||
+        (payload?.code ? String(payload.code) : "bms-sent"),
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      statusCode: 502,
+      error: err instanceof Error ? err.message : "Failed to reach BMS SMS API.",
+    };
+  }
+}
+

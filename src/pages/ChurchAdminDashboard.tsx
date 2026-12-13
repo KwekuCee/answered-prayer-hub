@@ -14,12 +14,15 @@ import { toast } from "sonner";
 import {
   LayoutDashboard, Users, UserCheck, Download, LogOut, Menu, X,
   CheckCircle2, XCircle, Clock, Target, Pencil, Trash2, Search, PlusCircle,
-  ChevronLeft, ChevronRight, Building2, Trophy, ArrowUpRight, ArrowLeft, Lock, LockOpen
+  ChevronLeft, ChevronRight, Building2, Trophy, ArrowUpRight, ArrowLeft, Lock, LockOpen, MessageSquare, Globe, ArrowRightCircle
 } from "lucide-react";
 import logo from "@/assets/logo.webp";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { NotificationsMenu } from "@/components/NotificationsMenu";
 import { DuplicateAttendeesDialog } from "@/components/admin/DuplicateAttendeesDialog";
+import { SmsBroadcastDialog } from "@/components/admin/SmsBroadcastDialog";
+import { MigrateToOnlineDialog } from "@/components/admin/MigrateToOnlineDialog";
+import { invertAttendeeSelection, type SmsAttendeeCandidate } from "@/utils/smsBroadcast";
 import { Checkbox } from "@/components/ui/checkbox";
 import { buildCsvContent, prepareAttendeeExportRows } from "@/utils/attendeeExport";
 import { findDuplicateAttendees, hasDuplicateAttendeeContact } from "@/utils/attendeeDuplicates";
@@ -87,6 +90,9 @@ const ChurchAdminDashboard = () => {
   const [isAddingInviter, setIsAddingInviter] = useState(false);
   const [newInviter, setNewInviter] = useState<any>({ full_name: "", phone: "", email: "" });
   const [updatingPrivacy, setUpdatingPrivacy] = useState(false);
+  const [isSmsBroadcastOpen, setIsSmsBroadcastOpen] = useState(false);
+  const [migrateOnlineOpen, setMigrateOnlineOpen] = useState(false);
+  const [migrateTargets, setMigrateTargets] = useState<SmsAttendeeCandidate[]>([]);
 
   useEffect(() => {
     const checkAuth = async () => {
@@ -262,6 +268,22 @@ const ChurchAdminDashboard = () => {
     },
   });
 
+  const { data: liveStreamSettings } = useQuery({
+    queryKey: ["church-admin-live-stream-settings"],
+    queryFn: async () => {
+      try {
+        const { data } = await supabase
+          .from("live_stream_settings")
+          .select("*")
+          .order("updated_at", { ascending: false })
+          .limit(1);
+        return data && data.length > 0 ? data[0] : null;
+      } catch {
+        return null;
+      }
+    },
+  });
+
   useEffect(() => {
     if (church?.name) setChurchName(church.name);
   }, [church]);
@@ -339,6 +361,28 @@ const ChurchAdminDashboard = () => {
   }, [filteredAttendees, attendeePage]);
 
   const attendeeTotalPages = Math.ceil(filteredAttendees.length / attendeesPerPage);
+
+  const smsAttendees = useMemo(
+    () =>
+      programAttendees.map((a) => ({
+        ...a,
+        churches: churchName
+          ? { name: churchName, is_external: Boolean(church?.is_external) }
+          : null,
+      })),
+    [programAttendees, churchName, church?.is_external],
+  );
+
+  const smsFilteredAttendees = useMemo(
+    () =>
+      filteredAttendees.map((a) => ({
+        ...a,
+        churches: churchName
+          ? { name: churchName, is_external: Boolean(church?.is_external) }
+          : null,
+      })),
+    [filteredAttendees, churchName, church?.is_external],
+  );
 
   // Paginated Inviters
   const filteredInviters = useMemo(() => {
@@ -1346,6 +1390,34 @@ const ChurchAdminDashboard = () => {
                   <Button onClick={() => setIsAddingAttendee(true)} className="bg-gradient-gold text-navy font-bold rounded-2xl gap-2 shadow-gold hover:shadow-gold/80 h-11 px-4 text-xs">
                     <PlusCircle className="h-4 w-4" /> Add Attendee
                   </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => setIsSmsBroadcastOpen(true)}
+                    className="rounded-2xl gap-1.5 text-xs h-11 border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/10 hover:text-emerald-200 font-semibold"
+                  >
+                    <MessageSquare className="h-4 w-4" />
+                    {selectedAttendeeIds.length > 0
+                      ? `SMS Broadcast (${selectedAttendeeIds.length})`
+                      : "SMS Broadcast"}
+                  </Button>
+                  {selectedAttendeeIds.length > 0 && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => {
+                        const targets = smsAttendees.filter((a) => selectedAttendeeIds.includes(a.id));
+                        if (targets.length === 0) return;
+                        setMigrateTargets(targets);
+                        setMigrateOnlineOpen(true);
+                      }}
+                      className="rounded-xl gap-1.5 text-xs h-10 border-sky-500/40 text-sky-300 hover:bg-sky-500/10 hover:text-sky-200 font-semibold"
+                    >
+                      <ArrowRightCircle className="h-4 w-4" />
+                      Migrate to Online ({selectedAttendeeIds.length})
+                    </Button>
+                  )}
                   {(() => {
                     const { confirmableIds, unconfirmableIds } = partitionAttendeeIdsByConfirmation(
                       programAttendees,
@@ -1438,6 +1510,69 @@ const ChurchAdminDashboard = () => {
                 </div>
               </div>
 
+              {/* Selection Bar for Batch & SMS Dispatch */}
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-zinc-900/70 border border-border/50 px-4 py-2.5 text-xs">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground mr-1">
+                    Selection:
+                  </span>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      const pageIds = paginatedAttendees.map((m) => m.id);
+                      setSelectedAttendeeIds((prev) => Array.from(new Set([...prev, ...pageIds])));
+                    }}
+                    disabled={paginatedAttendees.length === 0}
+                    className="h-7 rounded-lg text-[11px] border-border/60"
+                  >
+                    Select Page ({paginatedAttendees.length})
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      const filteredIds = filteredAttendees.map((m) => m.id);
+                      setSelectedAttendeeIds((prev) => Array.from(new Set([...prev, ...filteredIds])));
+                    }}
+                    disabled={filteredAttendees.length === 0}
+                    className="h-7 rounded-lg text-[11px] border-border/60"
+                  >
+                    Select All Filtered ({filteredAttendees.length})
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() =>
+                      setSelectedAttendeeIds((prev) =>
+                        invertAttendeeSelection(
+                          filteredAttendees.map((m) => m.id),
+                          prev,
+                        ),
+                      )
+                    }
+                    disabled={filteredAttendees.length === 0}
+                    className="h-7 rounded-lg text-[11px] border-border/60"
+                  >
+                    Invert Selection
+                  </Button>
+                  {selectedAttendeeIds.length > 0 && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => setSelectedAttendeeIds([])}
+                      className="h-7 rounded-lg text-[11px] text-muted-foreground hover:text-foreground"
+                    >
+                      Clear ({selectedAttendeeIds.length})
+                    </Button>
+                  )}
+                </div>
+              </div>
+
               <Card className="bg-card/80 backdrop-blur-xl border-border/60 rounded-3xl shadow-2xl overflow-hidden">
                 <CardContent className="p-0">
                   <Table>
@@ -1498,6 +1633,25 @@ const ChurchAdminDashboard = () => {
                               </Button>
                               <Button size="sm" variant="ghost" aria-label={`Delete ${m.full_name}`} onClick={() => handleDeleteAttendee(m.id)} className="hover:text-red-400 rounded-lg">
                                 <Trash2 className="h-4 w-4 text-red-400" />
+                              </Button>
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                aria-label={`Migrate ${m.full_name} to online`}
+                                title="Migrate to Online & Send Access Code SMS"
+                                onClick={() => {
+                                  const candidate = smsAttendees.find((a) => a.id === m.id) || {
+                                    ...m,
+                                    churches: churchName
+                                      ? { name: churchName, is_external: Boolean(church?.is_external) }
+                                      : null,
+                                  };
+                                  setMigrateTargets([candidate]);
+                                  setMigrateOnlineOpen(true);
+                                }}
+                                className="text-sky-400 hover:text-sky-300 hover:bg-sky-500/10 rounded-lg"
+                              >
+                                <Globe className="h-4 w-4" />
                               </Button>
                               <Button
                                 size="sm"
@@ -1699,6 +1853,38 @@ const ChurchAdminDashboard = () => {
         groups={duplicateGroups}
         deleting={deletingDuplicates}
         onDeleteDuplicates={handleDeleteDuplicates}
+      />
+
+      {/* DIALOG 6: Automated BMS SMS Broadcast */}
+      <SmsBroadcastDialog
+        open={isSmsBroadcastOpen}
+        onOpenChange={setIsSmsBroadcastOpen}
+        scope="church_admin"
+        attendees={smsAttendees}
+        filteredAttendees={smsFilteredAttendees}
+        selectedAttendeeIds={selectedAttendeeIds}
+        selectedChurchId={churchId}
+        selectedChurchName={churchName || null}
+        defaultStreamUrl={(liveStreamSettings as any)?.stream_url || (liveStreamSettings as any)?.url || ""}
+      />
+
+      {/* DIALOG 7: Migrate Attendee(s) to Online List + Send KSW2026 Access Code SMS */}
+      <MigrateToOnlineDialog
+        open={migrateOnlineOpen}
+        onOpenChange={(nextOpen) => {
+          setMigrateOnlineOpen(nextOpen);
+          if (!nextOpen) setMigrateTargets([]);
+        }}
+        attendees={migrateTargets}
+        defaultStreamUrl={(liveStreamSettings as any)?.stream_url || (liveStreamSettings as any)?.url || ""}
+        onMigrated={async () => {
+          await Promise.all([
+            queryClient.invalidateQueries({ queryKey: ["attendees", churchId] }),
+            queryClient.invalidateQueries({ queryKey: ["church", churchId] }),
+            queryClient.invalidateQueries({ queryKey: ["inviters", churchId] }),
+          ]);
+          setSelectedAttendeeIds([]);
+        }}
       />
     </div>
   );

@@ -17,7 +17,7 @@ import { toast } from "sonner";
 import {
   LayoutDashboard, Church, Shield, UserCheck, Users, Trophy, Download,
   LogOut, Menu, X, TrendingUp, Target, Medal, Pencil, Trash2, Activity, MapPin, MessageCircle, Eye, Mail, Bus, Calendar, Heart, PlusCircle, Search, ChevronLeft, ChevronRight, Video, CheckCircle2, ShieldAlert, FileText, Check,
-  History, Clock, ShoppingBag, EyeOff, Lock, LockOpen, Phone, Globe, Wifi, Copy, ExternalLink,
+  History, Clock, ShoppingBag, EyeOff, Lock, LockOpen, Phone, Globe, Wifi, Copy, ExternalLink, MessageSquare, ArrowRightCircle,
 } from "lucide-react";
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, Cell, LineChart, Line, PieChart, Pie, Legend } from "recharts";
 import logo from "@/assets/logo.webp";
@@ -65,6 +65,13 @@ import {
   extractProgramDateYmd,
   formatProgramDateLabel,
 } from "@/utils/onlineReminders";
+import { SmsBroadcastDialog } from "@/components/admin/SmsBroadcastDialog";
+import { MigrateToOnlineDialog } from "@/components/admin/MigrateToOnlineDialog";
+import {
+  invertAttendeeSelection,
+  selectAttendeeIdsByPreset,
+  type SmsAttendeeCandidate,
+} from "@/utils/smsBroadcast";
 
 const SuperAdminShopSection = React.lazy(() => import("@/components/admin/SuperAdminShopSection"));
 
@@ -183,6 +190,9 @@ const SuperAdminDashboard = () => {
   } | null>(null);
   const [selectedReminderDays, setSelectedReminderDays] = useState<number>(10);
   const [sendingReminders, setSendingReminders] = useState(false);
+  const [isSmsBroadcastOpen, setIsSmsBroadcastOpen] = useState(false);
+  const [migrateOnlineOpen, setMigrateOnlineOpen] = useState(false);
+  const [migrateTargets, setMigrateTargets] = useState<SmsAttendeeCandidate[]>([]);
 
   useEffect(() => {
     const checkAuth = async () => {
@@ -339,21 +349,16 @@ const SuperAdminDashboard = () => {
   const { data: onlineRegistrants = [], error: onlineRegistrantsError } = useQuery({
     queryKey: ["online-registrants"],
     refetchInterval: 15000,
-    queryFn: async (): Promise<OnlineRegistrantRecord[]> => {
-      try {
-        return await fetchAllPaginated<OnlineRegistrantRecord>(
-          async (from, to) =>
-            await supabase
-              .from("online_registrants")
-              .select("*", { count: "exact" })
-              .order("created_at", { ascending: false })
-              .range(from, to),
-          { pageSize: 1000 },
-        );
-      } catch (err) {
-        throw err;
-      }
-    },
+    queryFn: async (): Promise<OnlineRegistrantRecord[]> =>
+      await fetchAllPaginated<OnlineRegistrantRecord>(
+        async (from, to) =>
+          await supabase
+            .from("online_registrants")
+            .select("*", { count: "exact" })
+            .order("created_at", { ascending: false })
+            .range(from, to),
+        { pageSize: 1000 },
+      ),
   });
 
   const { data: testimonials = [] } = useQuery({
@@ -923,6 +928,30 @@ const SuperAdminDashboard = () => {
     } else {
       setSelectedAttendees(new Set());
     }
+  };
+
+  const handleSelectAllFiltered = () => {
+    setSelectedAttendees(new Set(filteredAttendees.map((m) => m.id)));
+  };
+
+  const handleInvertSelection = () => {
+    setSelectedAttendees((prev) =>
+      invertAttendeeSelection(
+        filteredAttendees.map((m) => m.id),
+        prev,
+      ),
+    );
+  };
+
+  const handleApplySelectionPreset = (
+    preset: "all_confirmed" | "dignitaries" | "external_churches" | "filtered_church",
+  ) => {
+    const matched = selectAttendeeIdsByPreset(programAttendees, preset, {
+      filteredAttendees,
+      selectedChurchId: attendeeChurchFilter,
+    });
+    setSelectedAttendees(new Set(matched.map((m) => m.id)));
+    toast.success(`Selected ${matched.length} attendee${matched.length === 1 ? "" : "s"} for broadcast.`);
   };
 
   const handleSelectOne = (id: string, checked: boolean) => {
@@ -2191,8 +2220,34 @@ const SuperAdminDashboard = () => {
                   <Button onClick={() => setIsAddingAttendee(true)} className="bg-gradient-gold text-navy font-bold rounded-2xl gap-2 shadow-gold hover:shadow-gold/80 h-11 px-4 text-xs">
                     <PlusCircle className="h-4 w-4" /> Add Attendee
                   </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => setIsSmsBroadcastOpen(true)}
+                    className="rounded-2xl gap-1.5 text-xs h-11 border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/10 hover:text-emerald-200 font-semibold"
+                  >
+                    <MessageSquare className="h-4 w-4" />
+                    {selectedAttendees.size > 0
+                      ? `SMS Broadcast (${selectedAttendees.size})`
+                      : "SMS Broadcast"}
+                  </Button>
                   {selectedAttendees.size > 0 && (
                     <>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => {
+                          const targets = programAttendees.filter((m) => selectedAttendees.has(m.id));
+                          if (targets.length === 0) return;
+                          setMigrateTargets(targets as SmsAttendeeCandidate[]);
+                          setMigrateOnlineOpen(true);
+                        }}
+                        className="rounded-xl gap-1.5 text-xs border-sky-500/40 text-sky-300 hover:bg-sky-500/10 hover:text-sky-200 font-semibold"
+                      >
+                        <ArrowRightCircle className="h-3.5 w-3.5" />
+                        Migrate to Online ({selectedAttendees.size})
+                      </Button>
                       <Button size="sm" onClick={handleBulkConfirm} className="bg-emerald-500 text-white font-bold rounded-xl text-xs">
                         Confirm ({selectedAttendees.size})
                       </Button>
@@ -2220,6 +2275,98 @@ const SuperAdminDashboard = () => {
                   </Button>
                   <Button variant="outline" size="sm" onClick={() => exportAttendeeCSV(filteredAttendees, "attendees-follow-up")} className="rounded-xl gap-1.5 text-xs h-11">
                     <Download className="h-4 w-4" /> Export CSV
+                  </Button>
+                </div>
+              </div>
+
+              {/* Attendee Selection & Broadcast Preset Bar */}
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-zinc-900/70 border border-border/50 px-4 py-2.5 text-xs">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground mr-1">
+                    Selection:
+                  </span>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => handleSelectAll(true)}
+                    disabled={paginatedAttendees.length === 0}
+                    className="h-7 rounded-lg text-[11px] border-border/60"
+                  >
+                    Select Page ({paginatedAttendees.length})
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={handleSelectAllFiltered}
+                    disabled={filteredAttendees.length === 0}
+                    className="h-7 rounded-lg text-[11px] border-border/60"
+                  >
+                    Select All Filtered ({filteredAttendees.length})
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={handleInvertSelection}
+                    disabled={filteredAttendees.length === 0}
+                    className="h-7 rounded-lg text-[11px] border-border/60"
+                  >
+                    Invert Selection
+                  </Button>
+                  {selectedAttendees.size > 0 && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => setSelectedAttendees(new Set())}
+                      className="h-7 rounded-lg text-[11px] text-muted-foreground hover:text-foreground"
+                    >
+                      Clear ({selectedAttendees.size})
+                    </Button>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground mr-1">
+                    Presets:
+                  </span>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => handleApplySelectionPreset("all_confirmed")}
+                    className="h-7 rounded-lg text-[11px] border-emerald-500/40 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20 hover:text-emerald-200 focus-visible:text-emerald-200"
+                  >
+                    All Confirmed Attendees
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => handleApplySelectionPreset("dignitaries")}
+                    className="h-7 rounded-lg text-[11px] border-gold/40 bg-gold/10 text-gold hover:bg-gold/20 hover:text-gold focus-visible:text-gold"
+                  >
+                    VIP Dignitaries &amp; Protocol
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => handleApplySelectionPreset("external_churches")}
+                    className="h-7 rounded-lg text-[11px] border-border/60 text-zinc-200 hover:bg-zinc-800 hover:text-white"
+                  >
+                    External Church Delegations
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => handleApplySelectionPreset("filtered_church")}
+                    className="h-7 rounded-lg text-[11px] border-border/60 text-zinc-200 hover:bg-zinc-800 hover:text-white"
+                  >
+                    Filtered Church Only
                   </Button>
                 </div>
               </div>
@@ -2331,6 +2478,19 @@ const SuperAdminDashboard = () => {
                                 </Button>
                                 <Button size="sm" variant="ghost" aria-label={`Delete ${m.full_name}`} onClick={() => handleDeleteAttendee(m.id)} className="hover:text-red-400 rounded-lg">
                                   <Trash2 className="h-4 w-4 text-red-400" />
+                                </Button>
+                                <Button
+                                  size="sm"
+                                  variant="ghost"
+                                  aria-label={`Migrate ${m.full_name} to online`}
+                                  title="Migrate to Online & Send Access Code SMS"
+                                  onClick={() => {
+                                    setMigrateTargets([m as SmsAttendeeCandidate]);
+                                    setMigrateOnlineOpen(true);
+                                  }}
+                                  className="text-sky-400 hover:text-sky-300 hover:bg-sky-500/10 rounded-lg"
+                                >
+                                  <Globe className="h-4 w-4" />
                                 </Button>
                                 <Button
                                   size="sm"
@@ -4362,6 +4522,42 @@ const SuperAdminDashboard = () => {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {/* MODAL: Automated BMS SMS Broadcast */}
+      <SmsBroadcastDialog
+        open={isSmsBroadcastOpen}
+        onOpenChange={setIsSmsBroadcastOpen}
+        scope="super_admin"
+        attendees={programAttendees}
+        filteredAttendees={filteredAttendees}
+        selectedAttendeeIds={Array.from(selectedAttendees)}
+        selectedChurchId={attendeeChurchFilter}
+        selectedChurchName={
+          attendeeChurchFilter !== "all"
+            ? churches.find((c) => c.id === attendeeChurchFilter)?.name || null
+            : null
+        }
+        defaultStreamUrl={(liveStreamSettings as any)?.stream_url || (liveStreamSettings as any)?.url || ""}
+      />
+
+      {/* MODAL: Migrate Attendee(s) to Online List + Send KSW2026 Access Code SMS */}
+      <MigrateToOnlineDialog
+        open={migrateOnlineOpen}
+        onOpenChange={(nextOpen) => {
+          setMigrateOnlineOpen(nextOpen);
+          if (!nextOpen) setMigrateTargets([]);
+        }}
+        attendees={migrateTargets}
+        defaultStreamUrl={(liveStreamSettings as any)?.stream_url || (liveStreamSettings as any)?.url || ""}
+        onMigrated={async () => {
+          await Promise.all([
+            queryClient.invalidateQueries({ queryKey: ["all-attendees"] }),
+            queryClient.invalidateQueries({ queryKey: ["online-registrants"] }),
+            queryClient.invalidateQueries({ queryKey: ["churches"] }),
+          ]);
+          setSelectedAttendees(new Set());
+        }}
+      />
     </div>
   );
 };
