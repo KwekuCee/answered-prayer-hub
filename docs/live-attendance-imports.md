@@ -13,7 +13,7 @@ The preview database has no `online_registrants` table and only the basic `live_
 The repository's historical online-attendance migration is a reference for field names, not an instruction to apply it blindly: its public participant-recording function and administrative permissions need review against the live database's current policies before deployment. Do not overwrite existing data or weaken policies.
 
 ## Automatic native platform counts (pending)
-Needed from the owner: the exact account/stream URLs for each platform and supported authorized access. No import is enabled until those are supplied and the relevant official API is verified. Do not scrape social pages or invent counts.
+The owner will supply broadcast URLs on the event day. Supported authorized account access is also required. No import is enabled until those are supplied and the relevant official API is verified. Do not scrape social pages or invent counts.
 
 Native APIs often expose *current concurrent viewers*, whereas special-code attendance is *cumulative checked-in people*. Display these as different metrics. Summing concurrent samples over time does not produce total attendees, and summing audiences across platforms cannot establish unique people without a common verified identity. Missing, unavailable, disconnected, or failed platform metrics must be shown as unavailable, never zero.
 
