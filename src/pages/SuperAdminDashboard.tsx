@@ -17,7 +17,7 @@ import { toast } from "sonner";
 import {
   LayoutDashboard, Church, Shield, UserCheck, Users, Trophy, Download,
   LogOut, Menu, X, TrendingUp, Target, Medal, Pencil, Trash2, Activity, MapPin, MessageCircle, Eye, Mail, Bus, Calendar, Heart, PlusCircle, Search, ChevronLeft, ChevronRight, Video, CheckCircle2, ShieldAlert, FileText, Check,
-  History, Clock, ShoppingBag, EyeOff, Lock, LockOpen, Phone, Globe, Wifi, Copy, ExternalLink, MessageSquare, ArrowRightCircle,
+  History, Clock, ShoppingBag, EyeOff, Lock, LockOpen, Phone, Globe, Wifi, Copy, ExternalLink, MessageSquare, ArrowRightCircle, RefreshCw,
 } from "lucide-react";
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, Cell, LineChart, Line, PieChart, Pie, Legend } from "recharts";
 import logo from "@/assets/logo.webp";
@@ -72,6 +72,9 @@ import {
   selectAttendeeIdsByPreset,
   type SmsAttendeeCandidate,
 } from "@/utils/smsBroadcast";
+import { CleanLivePlayer } from "@/components/CleanLivePlayer";
+import { combineCrossPlatformAudience } from "@/utils/liveAudience";
+import { fetchLiveAudienceReport, updateNativePlatformViewerCount } from "@/lib/live-audience";
 
 const SuperAdminShopSection = React.lazy(() => import("@/components/admin/SuperAdminShopSection"));
 
@@ -585,6 +588,17 @@ const SuperAdminDashboard = () => {
 
   const [isEditingStream, setIsEditingStream] = useState(false);
   const [streamUrl, setStreamUrl] = useState("");
+  const [showLivePreview, setShowLivePreview] = useState(false);
+  const [syncingLiveAudience, setSyncingLiveAudience] = useState(false);
+  const [editingNativePlatform, setEditingNativePlatform] = useState<string | null>(null);
+  const [nativeViewerInput, setNativeViewerInput] = useState("0");
+
+  const { data: liveAudienceReport, refetch: refetchLiveAudience } = useQuery({
+    queryKey: ["live-audience-report"],
+    queryFn: () => fetchLiveAudienceReport(true),
+    enabled: activeTab === "live-stream" || activeTab === "online-attendance",
+    refetchInterval: 20_000,
+  });
 
   const [liveChats, setLiveChats] = useState<any[]>([]);
   const [liveViewers, setLiveViewers] = useState(0);
@@ -724,6 +738,16 @@ const SuperAdminDashboard = () => {
   const onlineSummary = useMemo(
     () => summarizeOnlineAttendance(programOnlineRegistrants, typedLiveParticipants),
     [programOnlineRegistrants, typedLiveParticipants],
+  );
+
+  const unifiedAudience = useMemo(
+    () =>
+      combineCrossPlatformAudience({
+        onlineSummary,
+        linkWatchersByPlatform: liveAudienceReport?.linkWatchersByPlatform || {},
+        nativeMetrics: liveAudienceReport?.nativeMetrics || [],
+      }),
+    [onlineSummary, liveAudienceReport],
   );
 
   const filteredOnlineRegistrants = useMemo(() => {
@@ -1607,13 +1631,41 @@ const SuperAdminDashboard = () => {
   };
 
   const handleCopyPlatformLink = async (platform: string) => {
-    const url = `${window.location.origin}/live?platform=${encodeURIComponent(platform.toLowerCase())}`;
+    const url =
+      platform === "Website"
+        ? `${window.location.origin}/live`
+        : `${window.location.origin}/live?platform=${encodeURIComponent(platform.toLowerCase())}`;
     try {
       await navigator.clipboard.writeText(url);
       toast.success(`${platform} tracking link copied!`);
     } catch {
       toast.info(`Share link: ${url}`);
     }
+  };
+
+  const handleSyncLiveAudience = async () => {
+    setSyncingLiveAudience(true);
+    try {
+      await refetchLiveAudience();
+      toast.success("Cross-platform live viewer counts synced.");
+    } finally {
+      setSyncingLiveAudience(false);
+    }
+  };
+
+  const handleSaveNativePlatformCount = async (platform: string) => {
+    const parsed = Math.max(0, Number.parseInt(nativeViewerInput, 10) || 0);
+    const res = await updateNativePlatformViewerCount({
+      platform: normalizeStreamPlatform(platform),
+      liveViewers: parsed,
+    });
+    if (!res.ok) {
+      toast.error(res.error || "Failed to update native platform viewer count.");
+      return;
+    }
+    toast.success(`${platform} native live count updated to ${parsed}.`);
+    setEditingNativePlatform(null);
+    await refetchLiveAudience();
   };
 
   const handleRecordPlatformParticipant = async () => {
@@ -2586,19 +2638,36 @@ const SuperAdminDashboard = () => {
               <Card className="bg-card/80 backdrop-blur-xl border-gold/30 rounded-3xl p-6 shadow-xl space-y-5">
                 <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-border/40 pb-4">
                   <div>
-                    <h3 className="font-display font-bold text-xl text-foreground flex items-center gap-2">
-                      <Wifi className="w-5 h-5 text-gold" /> Streaming Platform Links &amp; Connected Participants
-                    </h3>
-                    <p className="text-xs text-muted-foreground font-body">
-                      Track viewers joining via KSW codes or platform links across YouTube, Instagram, TikTok, Telegram, and Facebook.
+                    <div className="flex flex-wrap items-center gap-2.5">
+                      <h3 className="font-display font-bold text-xl text-foreground flex items-center gap-2">
+                        <Wifi className="w-5 h-5 text-gold" /> Streaming Platform Links &amp; Connected Participants
+                      </h3>
+                      <Badge variant="outline" className="border-emerald-500/40 bg-emerald-500/10 text-emerald-300 tabular-nums">
+                        {unifiedAudience.totalWatchingLiveNow} Watching Live Now
+                      </Badge>
+                    </div>
+                    <p className="text-xs text-muted-foreground font-body mt-1">
+                      Automatic session heartbeats track everyone watching via your shared links across YouTube, Instagram, TikTok, Telegram, and Facebook, combined with API &amp; KSW code attendance.
                     </p>
                   </div>
-                  <Button
-                    onClick={() => setIsRecordingPlatformParticipant(true)}
-                    className="bg-gradient-gold text-navy font-bold rounded-2xl gap-2 shadow-gold h-10 px-4 shrink-0"
-                  >
-                    <PlusCircle className="h-4 w-4" /> Record Platform Participant
-                  </Button>
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      disabled={syncingLiveAudience}
+                      onClick={handleSyncLiveAudience}
+                      className="rounded-2xl border-border/60 gap-2 h-10 text-xs"
+                    >
+                      <RefreshCw className={`h-3.5 w-3.5 ${syncingLiveAudience ? "animate-spin" : ""}`} />
+                      Sync Live Counts
+                    </Button>
+                    <Button
+                      onClick={() => setIsRecordingPlatformParticipant(true)}
+                      className="bg-gradient-gold text-navy font-bold rounded-2xl gap-2 shadow-gold h-10 px-4"
+                    >
+                      <PlusCircle className="h-4 w-4" /> Record Platform Participant
+                    </Button>
+                  </div>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-7 gap-3">
@@ -3135,37 +3204,70 @@ const SuperAdminDashboard = () => {
 
                 <div className="space-y-3">
                   <Label className="text-xs font-semibold text-zinc-300">Live Video Stream Embed URL (YouTube/Vimeo/HLS)</Label>
-                  <div className="flex items-center gap-3">
+                  <div className="flex flex-wrap items-center gap-3">
                     <Input
-                      value={isEditingStream ? streamUrl : (liveStreamSettings?.stream_url || "")}
+                      value={isEditingStream ? streamUrl : (liveStreamSettings?.stream_url || (liveStreamSettings as any)?.url || "")}
                       onChange={(e) => setStreamUrl(e.target.value)}
                       disabled={!isEditingStream}
-                      placeholder="e.g. https://www.youtube.com/embed/LIVE_STREAM_ID"
-                      className="bg-zinc-900 border-border/60 rounded-2xl h-12 text-sm text-foreground flex-1"
+                      placeholder="e.g. https://www.youtube.com/live/LIVE_STREAM_ID"
+                      className="bg-zinc-900 border-border/60 rounded-2xl h-12 text-sm text-foreground flex-1 min-w-[240px]"
                     />
                     {isEditingStream ? (
                       <Button onClick={handleUpdateStreamUrl} className="bg-gradient-gold text-navy font-bold rounded-2xl h-12 px-6">Save URL</Button>
                     ) : (
-                      <Button variant="outline" onClick={() => { setStreamUrl(liveStreamSettings?.stream_url || ""); setIsEditingStream(true); }} className="rounded-2xl h-12 px-6 border-border/60">
+                      <Button variant="outline" onClick={() => { setStreamUrl(liveStreamSettings?.stream_url || (liveStreamSettings as any)?.url || ""); setIsEditingStream(true); }} className="rounded-2xl h-12 px-6 border-border/60">
                         Edit URL
                       </Button>
                     )}
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={() => setShowLivePreview((prev) => !prev)}
+                      className="rounded-2xl h-12 px-5 border-gold/40 bg-gold/5 text-gold hover:bg-gold/15 hover:text-gold gap-2"
+                    >
+                      <Video className="w-4 h-4" />
+                      {showLivePreview ? "Hide Video Preview" : "Preview Video Only"}
+                    </Button>
                   </div>
+
+                  {showLivePreview && (
+                    <div className="pt-2 space-y-2">
+                      <p className="text-[11px] text-muted-foreground">
+                        Clean video-only preview — YouTube thumbnails, title bar, Watch Later, and overlays are hidden.
+                      </p>
+                      <div className="w-full max-w-2xl aspect-video rounded-2xl overflow-hidden border border-gold/30 bg-black shadow-2xl">
+                        {(liveStreamSettings?.stream_url || (liveStreamSettings as any)?.url) ? (
+                          <CleanLivePlayer
+                            url={liveStreamSettings?.stream_url || (liveStreamSettings as any)?.url || ""}
+                            title="Admin Video-Only Live Preview"
+                          />
+                        ) : (
+                          <div className="w-full h-full flex items-center justify-center text-xs text-muted-foreground">
+                            Save a stream URL above to preview the video-only player.
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  )}
                 </div>
 
                 {/* Real-time viewer stats */}
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-4 border-t border-border/40">
-                  <div className="p-4 rounded-2xl bg-zinc-900/80 border border-border/40 text-center">
-                    <div className="text-2xl font-bold font-display text-gold">{onlineSummary.totalAttended}</div>
-                    <div className="text-xs text-muted-foreground">Website Attendance · Special Codes</div>
+                <div className="grid grid-cols-1 sm:grid-cols-4 gap-4 pt-4 border-t border-border/40 tabular-nums">
+                  <div className="p-4 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 text-center">
+                    <div className="text-2xl font-bold font-display text-emerald-400">{unifiedAudience.totalWatchingLiveNow}</div>
+                    <div className="text-xs text-muted-foreground">Full Live Audience (All Platforms)</div>
                   </div>
                   <div className="p-4 rounded-2xl bg-zinc-900/80 border border-border/40 text-center">
-                    <div className="text-2xl font-bold font-display text-foreground">{onlineSummary.totalStreamParticipants}</div>
-                    <div className="text-xs text-muted-foreground">Total Recorded Participants</div>
+                    <div className="text-2xl font-bold font-display text-gold">{unifiedAudience.totalLinkWatchersNow}</div>
+                    <div className="text-xs text-muted-foreground">Active via Share Link Now</div>
                   </div>
                   <div className="p-4 rounded-2xl bg-zinc-900/80 border border-border/40 text-center">
-                    <div className="text-2xl font-bold font-display text-emerald-400">{liveChats.length}</div>
-                    <div className="text-xs text-muted-foreground">Live Chat Messages</div>
+                    <div className="text-2xl font-bold font-display text-foreground">{onlineSummary.totalAttended}</div>
+                    <div className="text-xs text-muted-foreground">KSW Special-Code Checked In</div>
+                  </div>
+                  <div className="p-4 rounded-2xl bg-zinc-900/80 border border-border/40 text-center">
+                    <div className="text-2xl font-bold font-display text-sky-400">{unifiedAudience.totalNativeLiveViewers}</div>
+                    <div className="text-xs text-muted-foreground">Native Platform Viewers (API/Studio)</div>
                   </div>
                 </div>
               </Card>
@@ -3178,13 +3280,31 @@ const SuperAdminDashboard = () => {
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div>
                     <h3 className="font-display font-bold text-lg text-foreground flex items-center gap-2">
-                      <Wifi className="w-4 h-4 text-gold" /> Recorded Attendance Across Platforms ({onlineSummary.totalStreamParticipants})
+                      <Wifi className="w-4 h-4 text-gold" /> Live Audience Across All Platforms ({unifiedAudience.totalWatchingLiveNow} live · {onlineSummary.totalStreamParticipants} recorded)
                     </h3>
                     <p className="text-xs text-muted-foreground font-body">
-                      {onlineSummary.totalAttended} website attendees verified by special code. External figures below are link check-ins, not native platform viewer totals.
+                      Auto-tracks viewers opening tracked links (?platform=youtube, facebook, instagram, tiktok, telegram) + YouTube/Facebook API live concurrent counts.
                     </p>
+                    <div className="flex flex-wrap items-center gap-2 mt-2">
+                      <Badge variant="outline" className={liveAudienceReport?.integrations?.youtubeApiConfigured ? "border-emerald-500/40 text-emerald-400 bg-emerald-500/10 text-[10px]" : "border-amber-500/40 text-amber-300 bg-amber-500/10 text-[10px]"}>
+                        {liveAudienceReport?.integrations?.youtubeApiConfigured ? "YouTube API Auto-Sync Active" : "YouTube Native API: Set YOUTUBE_API_KEY"}
+                      </Badge>
+                      <Badge variant="outline" className={liveAudienceReport?.integrations?.facebookApiConfigured ? "border-emerald-500/40 text-emerald-400 bg-emerald-500/10 text-[10px]" : "border-border/60 text-muted-foreground text-[10px]"}>
+                        {liveAudienceReport?.integrations?.facebookApiConfigured ? "Facebook Live API Active" : "Facebook API Optional (FACEBOOK_ACCESS_TOKEN)"}
+                      </Badge>
+                    </div>
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={syncingLiveAudience}
+                      onClick={handleSyncLiveAudience}
+                      className="rounded-xl border-border/60 text-xs gap-1.5"
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 ${syncingLiveAudience ? "animate-spin" : ""}`} /> Sync Now
+                    </Button>
                     <Button
                       size="sm"
                       variant="outline"
@@ -3202,14 +3322,73 @@ const SuperAdminDashboard = () => {
                     </Button>
                   </div>
                 </div>
-                <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2.5">
-                  {onlineSummary.platformBreakdown.map((item) => (
-                    <div key={item.platform} className="rounded-2xl bg-zinc-900/80 border border-border/40 p-3 text-center space-y-1">
-                      <div className="text-lg font-display font-bold text-gold tabular-nums">{item.connectedCount}</div>
-                      <div className="text-[11px] font-semibold text-foreground">{item.platform}</div>
-                      <div className="text-xs text-muted-foreground">{item.platform === "Website" ? "Special-code attendance" : "Link check-ins · Native count not connected"}</div>
-                    </div>
-                  ))}
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 2xl:grid-cols-7 gap-3">
+                  {unifiedAudience.platforms.map((item) => {
+                    const liveTotal = item.linkActiveNow + item.nativeLiveViewers;
+                    const isEditing = editingNativePlatform === item.platform;
+                    return (
+                      <div key={item.platform} className="rounded-2xl bg-zinc-900/80 border border-border/40 p-3 flex flex-col justify-between space-y-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-bold text-foreground truncate">{item.platform}</span>
+                          <Badge variant="outline" className="border-gold/40 text-gold bg-gold/5 font-mono text-[11px] tabular-nums whitespace-nowrap shrink-0">
+                            {liveTotal} live
+                          </Badge>
+                        </div>
+                        <div className="text-[11px] text-muted-foreground space-y-0.5 tabular-nums">
+                          <div>Link active: <span className="text-foreground font-semibold">{item.linkActiveNow}</span></div>
+                          <div>Native live: <span className="text-sky-400 font-semibold">{item.nativeLiveViewers}</span></div>
+                          <div>Recorded: <span className="text-emerald-400 font-semibold">{item.recordedParticipants}</span></div>
+                        </div>
+
+                        {isEditing ? (
+                          <div className="flex items-center gap-1 pt-1">
+                            <Input
+                              type="number"
+                              min={0}
+                              value={nativeViewerInput}
+                              onChange={(e) => setNativeViewerInput(e.target.value)}
+                              className="h-7 text-xs bg-zinc-950 border-border/60 px-2"
+                            />
+                            <Button
+                              type="button"
+                              size="sm"
+                              onClick={() => handleSaveNativePlatformCount(item.platform)}
+                              className="h-7 px-2 text-[10px] bg-gradient-gold text-navy font-bold rounded-lg"
+                            >
+                              Save
+                            </Button>
+                          </div>
+                        ) : (
+                          <div className="flex items-center gap-1 pt-1">
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              onClick={() => handleCopyPlatformLink(item.platform)}
+                              className="flex-1 h-7 rounded-lg border-border/60 text-[10px] gap-1 px-2"
+                            >
+                              <Copy className="w-3 h-3" /> Link
+                            </Button>
+                            {item.platform !== "Website" && (
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="ghost"
+                                title={`Update native live viewer count for ${item.platform}`}
+                                onClick={() => {
+                                  setEditingNativePlatform(item.platform);
+                                  setNativeViewerInput(String(item.nativeLiveViewers));
+                                }}
+                                className="h-7 w-7 p-0 rounded-lg text-muted-foreground hover:text-gold"
+                              >
+                                <Pencil className="w-3 h-3" />
+                              </Button>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
               </Card>
 

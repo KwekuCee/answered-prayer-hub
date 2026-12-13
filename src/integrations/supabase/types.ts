@@ -264,6 +264,7 @@ export type Database = {
           created_at: string
           id: string
           is_active: boolean
+          stream_url?: string
           updated_at: string
           url: string
         }
@@ -272,6 +273,7 @@ export type Database = {
           created_at?: string
           id?: string
           is_active?: boolean
+          stream_url?: string
           updated_at?: string
           url?: string
         }
@@ -279,8 +281,43 @@ export type Database = {
           created_at?: string
           id?: string
           is_active?: boolean
+          stream_url?: string
           updated_at?: string
           url?: string
+        }
+        Relationships: []
+      }
+      live_platform_metrics: {
+        Row: {
+          external_stream_id: string
+          last_synced_at: string | null
+          native_live_viewers: number
+          native_total_views: number
+          platform: string
+          source_mode: string
+          updated_at: string
+          updated_by: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          external_stream_id?: string
+          last_synced_at?: string | null
+          native_live_viewers?: number
+          native_total_views?: number
+          platform: string
+          source_mode?: string
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Update: {
+          external_stream_id?: string
+          last_synced_at?: string | null
+          native_live_viewers?: number
+          native_total_views?: number
+          platform?: string
+          source_mode?: string
+          updated_at?: string
+          updated_by?: string | null
         }
         Relationships: []
       }
@@ -290,6 +327,8 @@ export type Database = {
           id: string
           is_active: boolean
           last_seen: string
+          platform: string
+          referrer: string
           session_id: string
         }
         ComputedFields: never
@@ -298,6 +337,8 @@ export type Database = {
           id?: string
           is_active?: boolean
           last_seen?: string
+          platform?: string
+          referrer?: string
           session_id: string
         }
         Update: {
@@ -305,6 +346,8 @@ export type Database = {
           id?: string
           is_active?: boolean
           last_seen?: string
+          platform?: string
+          referrer?: string
           session_id?: string
         }
         Relationships: []

@@ -25,6 +25,9 @@ import {
   isValidKswAccessCode,
   normalizeKswAccessCode,
 } from "@/utils/onlineAttendance";
+import { CleanLivePlayer } from "@/components/CleanLivePlayer";
+import { detectReferralPlatform } from "@/utils/liveAudience";
+import { sendStreamWatcherHeartbeat } from "@/lib/live-audience";
 
 interface VerifiedOnlineViewer {
   full_name: string;
@@ -38,6 +41,12 @@ interface VerifiedOnlineViewer {
 const LiveStream = () => {
     const routerLocation = useLocation();
     const detectedUrlPlatform = extractPlatformFromSearch(routerLocation.search);
+    const referralPlatform =
+        detectedUrlPlatform ||
+        detectReferralPlatform(
+            routerLocation.search,
+            typeof document !== "undefined" ? document.referrer : "",
+        );
     const { data: liveStreamSettings, isLoading } = useQuery({
         queryKey: ["live-stream-settings"],
         queryFn: async () => {
@@ -52,17 +61,14 @@ const LiveStream = () => {
         staleTime: 0,
     });
 
+    const activeStreamUrl =
+        ((liveStreamSettings as { stream_url?: string; url?: string } | null)?.stream_url ||
+            (liveStreamSettings as { stream_url?: string; url?: string } | null)?.url ||
+            "").trim();
+
     useEffect(() => {
         console.debug('liveStreamSettings:', liveStreamSettings);
     }, [liveStreamSettings]);
-    // Local UI state
-    const [iframeLoaded, setIframeLoaded] = useState(false);
-    const [iframeError, setIframeError] = useState(false);
-    // persist user-play intent so refresh keeps attempting autoplay
-    const [userPlayed, setUserPlayed] = useState<boolean>(() => {
-        const v = localStorage.getItem('userPlayed');
-        return v === null ? true : v === '1';
-    });
     const [viewers, setViewers] = useState(0);
     const sessionIdRef = useRef<string>('');
 
@@ -84,7 +90,7 @@ const LiveStream = () => {
         return codeParam ? normalizeKswAccessCode(codeParam) : (localStorage.getItem("liveAccessCode") || "");
     });
     const [streamPlatform, setStreamPlatform] = useState<string>(
-        () => detectedUrlPlatform || localStorage.getItem("liveStreamPlatform") || "Website",
+        () => detectedUrlPlatform || referralPlatform || localStorage.getItem("liveStreamPlatform") || "Website",
     );
     const [platformGuestForm, setPlatformGuestForm] = useState({
         name: localStorage.getItem("chatName") || "",
@@ -242,70 +248,74 @@ const LiveStream = () => {
         }
     };
 
-    // Track watcher presence
+    // Track automatic live watcher presence across shared platform links (/live?platform=...)
     useEffect(() => {
         const sessionId = sessionIdRef.current;
+        const activePlatform = detectedUrlPlatform || referralPlatform;
+        const pageReferrer = typeof document !== "undefined" ? document.referrer : "";
+        let mounted = true;
 
-        const upsertPresence = async () => {
-            await supabase.from('live_stream_watchers').upsert(
-                { session_id: sessionId, is_active: true, last_seen: new Date().toISOString() },
-                { onConflict: 'session_id' }
-            );
+        const recordPresence = async (isActive = true) => {
+            const apiRes = await sendStreamWatcherHeartbeat({
+                sessionId,
+                platform: activePlatform,
+                isActive,
+                referrer: pageReferrer,
+            });
+            if (mounted && apiRes.ok && typeof apiRes.activeWatchers === "number") {
+                setViewers(apiRes.activeWatchers);
+                return;
+            }
+
+            try {
+                const { data } = await (rawSupabase as any).rpc("record_stream_link_visit", {
+                    p_session_id: sessionId,
+                    p_platform: activePlatform,
+                    p_is_active: isActive,
+                    p_referrer: pageReferrer,
+                });
+                if (mounted && typeof data === "number") {
+                    setViewers(data);
+                }
+            } catch {
+                // Fallback safely if migration isn't applied in a mock/test env
+            }
         };
 
-        const fetchCount = async () => {
-            const fiveMinAgo = new Date(Date.now() - 5 * 60 * 1000).toISOString();
-            const { count } = await supabase
-                .from('live_stream_watchers')
-                .select('*', { count: 'exact', head: true })
-                .eq('is_active', true)
-                .gte('last_seen', fiveMinAgo);
-            setViewers(count ?? 0);
-        };
-
-        upsertPresence();
-        fetchCount();
+        void recordPresence(true);
 
         const interval = setInterval(() => {
-            upsertPresence();
-            fetchCount();
-        }, 30000);
+            void recordPresence(true);
+        }, 25000);
 
         const handleBeforeUnload = () => {
-            navigator.sendBeacon && supabase.from('live_stream_watchers').update({ is_active: false }).eq('session_id', sessionId);
+            void sendStreamWatcherHeartbeat({
+                sessionId,
+                platform: activePlatform,
+                isActive: false,
+                referrer: pageReferrer,
+            });
         };
-        window.addEventListener('beforeunload', handleBeforeUnload);
+        window.addEventListener("beforeunload", handleBeforeUnload);
 
         return () => {
+            mounted = false;
             clearInterval(interval);
-            window.removeEventListener('beforeunload', handleBeforeUnload);
-            supabase.from('live_stream_watchers').update({ is_active: false }).eq('session_id', sessionId);
+            window.removeEventListener("beforeunload", handleBeforeUnload);
+            void sendStreamWatcherHeartbeat({
+                sessionId,
+                platform: activePlatform,
+                isActive: false,
+                referrer: pageReferrer,
+            });
         };
-    }, []);
+    }, [detectedUrlPlatform, referralPlatform]);
 
     // Chat state
     const [messages, setMessages] = useState<LiveChatMessage[]>([]);
     const chatRef = useRef<HTMLDivElement | null>(null);
     const [userName, setUserName] = useState<string>(localStorage.getItem("chatName") || "");
     const [newMessage, setNewMessage] = useState<string>("");
-
-    // Simple helper to convert popular watch URLs to embed URLs
-    const getEmbedUrl = (url?: string) => {
-        if (!url) return "";
-        try {
-            // Normalize whitespace
-            const u = url.trim();
-            // YouTube watch URL
-            const ytMatch = u.match(/(?:v=|youtu\.be\/)([A-Za-z0-9_-]{6,})/);
-            if (ytMatch && ytMatch[1]) return `https://www.youtube.com/embed/${ytMatch[1]}`;
-            // If already an embed or absolute URL, return as-is
-            if (/^https?:\/\//.test(u)) return u;
-            return u;
-        } catch (err) {
-            console.debug("getEmbedUrl error", err);
-            return "";
-        }
-    };
 
     // Load recent chat messages, subscribe to realtime changes, and keep in sync
     useEffect(() => {
@@ -557,13 +567,13 @@ const LiveStream = () => {
                         data-testid="live-video-scroll-pane"
                         className="flex-1 w-full min-w-0 min-h-0 lg:h-full lg:overflow-y-auto lg:pr-2 flex flex-col gap-4 custom-scrollbar animate-fade-up"
                     >
-                        {/* 16:9 Video Player */}
+                        {/* 16:9 Pure Video-Only Stream Player (No YouTube thumbnail or UI chrome) */}
                         <div className="w-full shrink-0 aspect-video rounded-xl md:rounded-2xl overflow-hidden bg-black relative shadow-2xl border border-border/10">
                             {isLoading ? (
                                 <div className="absolute inset-0 flex flex-col items-center justify-center">
                                     <WorshipLoader size="lg" label="Loading Stream..." />
                                 </div>
-                            ) : !liveStreamSettings?.is_active || !liveStreamSettings?.url ? (
+                            ) : !liveStreamSettings?.is_active || !activeStreamUrl ? (
                                 <div className="absolute inset-0 flex flex-col items-center justify-center gap-4 text-muted-foreground">
                                     <div className="w-20 h-20 rounded-full bg-muted/20 flex items-center justify-center">
                                         <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" className="w-10 h-10 opacity-50">
@@ -575,20 +585,9 @@ const LiveStream = () => {
                                     <p className="text-sm text-muted-foreground/70">The live stream is currently not available. Check back later!</p>
                                 </div>
                             ) : (
-                                <iframe
-                                    key={getEmbedUrl(liveStreamSettings.url)}
-                                    src={(() => {
-                                        const embed = getEmbedUrl(liveStreamSettings.url);
-                                        if (!embed) return liveStreamSettings.url;
-                                        const sep = embed.includes('?') ? '&' : '?';
-                                        return `${embed}${sep}autoplay=1&mute=1`;
-                                    })()}
-                                    title="Live Stream"
-                                    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                                    allowFullScreen
-                                    onLoad={() => { setIframeLoaded(true); setIframeError(false); }}
-                                    onError={() => { setIframeError(true); setIframeLoaded(false); }}
-                                    className="absolute inset-0 w-full h-full border-0"
+                                <CleanLivePlayer
+                                    url={activeStreamUrl}
+                                    title="Korle Bu Stands in Worship Live Stream"
                                 />
                             )}
                         </div>

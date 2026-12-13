@@ -36,6 +36,7 @@ function devApiPlugin(): Plugin {
     "/api/send_prayer_mail": "/api/send_prayer_mail.ts",
     "/api/online_reminders": "/api/online_reminders.ts",
     "/api/sms_broadcast": "/api/sms_broadcast.ts",
+    "/api/live_audience": "/api/live_audience.ts",
   };
 
   return {
