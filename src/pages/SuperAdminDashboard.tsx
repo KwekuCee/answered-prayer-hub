@@ -321,7 +321,8 @@ const SuperAdminDashboard = () => {
   }, [auditLogs, auditPage]);
   const auditTotalPages = Math.ceil(auditLogs.length / itemsPerAuditPage);
 
-  const { data: liveParticipants = [] } = useQuery({
+  const { data: liveParticipants = [], error: liveParticipantsError } = useQuery({
+    refetchInterval: 15000,
     queryKey: ["live-participants"],
     queryFn: () =>
       fetchAllPaginated<Tables<"live_participants">>(
@@ -329,14 +330,15 @@ const SuperAdminDashboard = () => {
           await supabase
             .from("live_participants")
             .select("*", { count: "exact" })
-            .order("created_at", { ascending: false })
+            .order("joined_at", { ascending: false })
             .range(from, to),
         { pageSize: 1000 },
       ),
   });
 
-  const { data: onlineRegistrants = [] } = useQuery({
+  const { data: onlineRegistrants = [], error: onlineRegistrantsError } = useQuery({
     queryKey: ["online-registrants"],
+    refetchInterval: 15000,
     queryFn: async (): Promise<OnlineRegistrantRecord[]> => {
       try {
         return await fetchAllPaginated<OnlineRegistrantRecord>(
@@ -349,8 +351,7 @@ const SuperAdminDashboard = () => {
           { pageSize: 1000 },
         );
       } catch (err) {
-        console.warn("Online registrants query note:", err);
-        return [];
+        throw err;
       }
     },
   });
@@ -710,7 +711,10 @@ const SuperAdminDashboard = () => {
     return onlineRegistrants.filter((r) => r.program_id === dashboardProgramId || !r.program_id);
   }, [onlineRegistrants, dashboardProgramId]);
 
-  const typedLiveParticipants = liveParticipants as unknown as LivePlatformParticipantRecord[];
+  const typedLiveParticipants = useMemo(() => {
+    const rows = liveParticipants as unknown as LivePlatformParticipantRecord[];
+    return dashboardProgramId === "all" ? rows : rows.filter(p => p.program_id === dashboardProgramId);
+  }, [liveParticipants, dashboardProgramId]);
 
   const onlineSummary = useMemo(
     () => summarizeOnlineAttendance(programOnlineRegistrants, typedLiveParticipants),
@@ -1076,7 +1080,7 @@ const SuperAdminDashboard = () => {
     if (!editingAttendee || savingAttendee) return;
 
     const prepared = buildAttendeeUpdatePayload(editingAttendee, inviters);
-    if (!prepared.ok) {
+    if (prepared.ok === false) {
       setAttendeeEditError(prepared.error);
       toast.error(prepared.error);
       return;
@@ -1106,7 +1110,7 @@ const SuperAdminDashboard = () => {
         prepared.payload.inviter_id,
       );
 
-      if (!verified.ok) {
+      if (verified.ok === false) {
         setAttendeeEditError(verified.error);
         toast.error(verified.error);
         return;
@@ -2399,7 +2403,7 @@ const SuperAdminDashboard = () => {
                   {
                     label: "Platform Participants Logged",
                     value: onlineSummary.totalStreamParticipants,
-                    sub: "KSW code + link & social streams",
+                    sub: "Code attendance + external link check-ins",
                     icon: Wifi,
                   },
                 ].map((stat) => (
@@ -2992,12 +2996,12 @@ const SuperAdminDashboard = () => {
                 {/* Real-time viewer stats */}
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-4 border-t border-border/40">
                   <div className="p-4 rounded-2xl bg-zinc-900/80 border border-border/40 text-center">
-                    <div className="text-2xl font-bold font-display text-gold">{liveViewers}</div>
-                    <div className="text-xs text-muted-foreground">Current Active Viewers</div>
+                    <div className="text-2xl font-bold font-display text-gold">{onlineSummary.totalAttended}</div>
+                    <div className="text-xs text-muted-foreground">Website Attendance · Special Codes</div>
                   </div>
                   <div className="p-4 rounded-2xl bg-zinc-900/80 border border-border/40 text-center">
-                    <div className="text-2xl font-bold font-display text-foreground">{uniqueViewerIds.size}</div>
-                    <div className="text-xs text-muted-foreground">Total Unique Viewers</div>
+                    <div className="text-2xl font-bold font-display text-foreground">{onlineSummary.totalStreamParticipants}</div>
+                    <div className="text-xs text-muted-foreground">Total Recorded Participants</div>
                   </div>
                   <div className="p-4 rounded-2xl bg-zinc-900/80 border border-border/40 text-center">
                     <div className="text-2xl font-bold font-display text-emerald-400">{liveChats.length}</div>
@@ -3006,15 +3010,18 @@ const SuperAdminDashboard = () => {
                 </div>
               </Card>
 
+              {(liveParticipantsError || onlineRegistrantsError) && (
+                <p role="alert" className="text-destructive">Attendance records could not be loaded. Totals may be incomplete.</p>
+              )}
               {/* Cross-Platform Audience Tracking Card */}
               <Card className="bg-card/80 backdrop-blur-xl border border-border/60 rounded-3xl p-6 shadow-xl space-y-4">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div>
                     <h3 className="font-display font-bold text-lg text-foreground flex items-center gap-2">
-                      <Wifi className="w-4 h-4 text-gold" /> Cross-Platform Connected Participants ({onlineSummary.totalStreamParticipants})
+                      <Wifi className="w-4 h-4 text-gold" /> Recorded Attendance Across Platforms ({onlineSummary.totalStreamParticipants})
                     </h3>
                     <p className="text-xs text-muted-foreground font-body">
-                      {onlineSummary.totalAttended} registered online attendees verified live via KSW code.
+                      {onlineSummary.totalAttended} website attendees verified by special code. External figures below are link check-ins, not native platform viewer totals.
                     </p>
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
@@ -3040,6 +3047,7 @@ const SuperAdminDashboard = () => {
                     <div key={item.platform} className="rounded-2xl bg-zinc-900/80 border border-border/40 p-3 text-center space-y-1">
                       <div className="text-lg font-display font-bold text-gold tabular-nums">{item.connectedCount}</div>
                       <div className="text-[11px] font-semibold text-foreground">{item.platform}</div>
+                      <div className="text-xs text-muted-foreground">{item.platform === "Website" ? "Special-code attendance" : "Link check-ins · Native count not connected"}</div>
                     </div>
                   ))}
                 </div>

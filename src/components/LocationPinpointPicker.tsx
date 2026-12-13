@@ -1,3 +1,4 @@
+/// <reference types="google.maps" />
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   APIProvider,

@@ -5,3 +5,5 @@
 - Church administrator email alerts use a server-only outbox and verified account recipients joined through protected roles and church assignments; this prevents arbitrary recipient injection and cross-church leakage.
 - Mobile public navigation is shared in the app shell; dashboard navigation remains separate so protected workflows keep their own controls.
 - Home-screen support is manifest-only; retain the previous worker URL as a one-release cleanup and never register app-shell workers in preview.
+
+- Derive live attendance summaries from authoritative code registration records and deduplicated external check-ins; keep native platform analytics distinct to avoid inflated totals.

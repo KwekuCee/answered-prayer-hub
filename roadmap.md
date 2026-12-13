@@ -13,3 +13,8 @@
 - [ ] Activate church-scoped attendee emails using the Vercel sender (blocked: Vercel-only confirmed; needs an authenticated sending endpoint and external database setup).
 
 - [ ] Check supplied Vercel domain for a callable email sender (the supplied address is a website, not an endpoint).
+
+# Live attendance totals
+- [x] Count website attendance from special codes only, deduplicate check-ins, scope totals by program, and refresh counts.
+- [ ] Connect native platform totals (automatic imports selected; YouTube, Instagram, TikTok, Facebook selected; waiting for their account URLs and supported access).
+- [ ] Verify saved special-code attendance end-to-end (preview database lacks online registration records; separate live database confirmed; preview unchanged).

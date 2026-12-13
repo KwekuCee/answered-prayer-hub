@@ -95,7 +95,7 @@ export const OnlineAttendanceForm = () => {
       prayerExpectation,
     });
 
-    if (!validated.ok) {
+    if (validated.ok === false) {
       toast.error(validated.error);
       return;
     }

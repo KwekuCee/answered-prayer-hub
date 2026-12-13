@@ -1,3 +1,4 @@
+/// <reference lib="webworker" />
 import { BackgroundSyncPlugin } from "workbox-background-sync";
 import { CacheableResponsePlugin } from "workbox-cacheable-response";
 import { ExpirationPlugin } from "workbox-expiration";
@@ -38,7 +39,7 @@ interface SwSyncEvent extends Event {
 }
 
 interface SwScope extends ServiceWorkerGlobalScope {
-  clients: SwClients;
+  clients: Clients;
   __WB_MANIFEST: Array<{ url: string; revision?: string | null }>;
 }
 

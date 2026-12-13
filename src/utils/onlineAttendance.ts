@@ -87,6 +87,7 @@ export interface OnlineRegistrantRecord {
 
 export interface LivePlatformParticipantRecord {
   id: string;
+  program_id?: string | null;
   viewer_key?: string | null;
   name?: string | null;
   contact?: string | null;
@@ -271,57 +272,44 @@ export function summarizeOnlineAttendance(
 ): OnlineAttendanceSummary {
   const totalRegistered = registrants.length;
   const totalConfirmed = registrants.filter((r) => Boolean(r.confirmed)).length;
-  const totalAttended = registrants.filter((r) => Boolean(r.attended)).length;
-  const pendingWatchCount = Math.max(0, totalRegistered - totalAttended);
-
-  const buckets: Record<
-    StreamPlatform,
-    { connectedCount: number; linkParticipantsCount: number; codeVerifiedCount: number }
-  > = {
-    Website: { connectedCount: 0, linkParticipantsCount: 0, codeVerifiedCount: 0 },
-    YouTube: { connectedCount: 0, linkParticipantsCount: 0, codeVerifiedCount: 0 },
-    Instagram: { connectedCount: 0, linkParticipantsCount: 0, codeVerifiedCount: 0 },
-    TikTok: { connectedCount: 0, linkParticipantsCount: 0, codeVerifiedCount: 0 },
-    Telegram: { connectedCount: 0, linkParticipantsCount: 0, codeVerifiedCount: 0 },
-    Facebook: { connectedCount: 0, linkParticipantsCount: 0, codeVerifiedCount: 0 },
-    Other: { connectedCount: 0, linkParticipantsCount: 0, codeVerifiedCount: 0 },
-  };
-
-  const trackedRegistrantIds = new Set<string>();
-
-  for (const p of participants) {
-    const plat = normalizeStreamPlatform(p.platform || p.social_platform || "Website");
-    buckets[plat].connectedCount += 1;
-    if (p.source_type === "stream_code" || p.online_registrant_id) {
-      buckets[plat].codeVerifiedCount += 1;
-      if (p.online_registrant_id) {
-        trackedRegistrantIds.add(p.online_registrant_id);
-      }
-    } else {
-      buckets[plat].linkParticipantsCount += 1;
+  // The registration record is authoritative; a claimed code on a guest row is not verification.
+  const verifiedRegistrants = new Map<string, OnlineRegistrantRecord>();
+  for (const r of registrants) {
+    if (r.attended && isValidKswAccessCode(r.access_code)) {
+      verifiedRegistrants.set(`${r.program_id || ""}:${normalizeKswAccessCode(r.access_code)}`, r);
     }
   }
+  const totalAttended = verifiedRegistrants.size;
+  const pendingWatchCount = Math.max(0, totalRegistered - totalAttended);
+  const buckets = Object.fromEntries(STREAM_PLATFORMS.map(platform => [platform, {
+    connectedCount: 0, linkParticipantsCount: 0, codeVerifiedCount: 0,
+  }])) as Record<StreamPlatform, Omit<PlatformBreakdownItem, "platform">>;
 
-  for (const r of registrants) {
-    if (!r.attended || trackedRegistrantIds.has(r.id)) continue;
-    const plat = normalizeStreamPlatform(
-      r.connected_platform || r.preferred_stream_platform || "Website",
-    );
-    buckets[plat].connectedCount += 1;
-    buckets[plat].codeVerifiedCount += 1;
+  // Every special-code check-in happens on this site, even when the link was shared elsewhere.
+  buckets.Website.codeVerifiedCount = totalAttended;
+  buckets.Website.connectedCount = totalAttended;
+  const verifiedIds = new Set([...verifiedRegistrants.values()].map(r => r.id));
+  const verifiedCodes = new Set([...verifiedRegistrants.values()].map(r => normalizeKswAccessCode(r.access_code)));
+  const seen = new Set<string>();
+  for (const p of participants) {
+    if (p.online_registrant_id && verifiedIds.has(p.online_registrant_id)) continue;
+    if (p.access_code && verifiedCodes.has(normalizeKswAccessCode(p.access_code))) continue;
+    if (p.source_type === "stream_code" || p.online_registrant_id || p.access_code) continue;
+    const platform = normalizeStreamPlatform(p.platform || p.social_platform);
+    // Unverified website visits are never attendance.
+    if (platform === "Website") continue;
+    const identity = p.viewer_key || p.id;
+    const key = `${p.program_id || ""}:${identity}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    buckets[platform].connectedCount += 1;
+    buckets[platform].linkParticipantsCount += 1;
   }
-
-  const platformBreakdown: PlatformBreakdownItem[] = STREAM_PLATFORMS.map((platform) => ({
-    platform,
-    ...buckets[platform],
-  })).sort((a, b) => b.connectedCount - a.connectedCount);
-
+  const platformBreakdown = STREAM_PLATFORMS.map(platform => ({ platform, ...buckets[platform] }))
+    .sort((a, b) => b.connectedCount - a.connectedCount);
   return {
-    totalRegistered,
-    totalConfirmed,
-    totalAttended,
-    pendingWatchCount,
-    totalStreamParticipants: participants.length,
+    totalRegistered, totalConfirmed, totalAttended, pendingWatchCount,
+    totalStreamParticipants: platformBreakdown.reduce((sum, item) => sum + item.connectedCount, 0),
     platformBreakdown,
   };
 }
@@ -359,6 +347,6 @@ export function preparePlatformParticipantsExportRows(
     Location: p.location || "",
     "Entry Type": p.source_type || "stream_code",
     Notes: p.notes || "",
-    "Joined At": p.joined_at || p.created_at ? new Date((p.joined_at || p.created_at)!).toLocaleString() : "",
+    "Joined At": p.joined_at || p.created_at ? new Date(p.joined_at || p.created_at || "").toLocaleString() : "",
   }));
 }

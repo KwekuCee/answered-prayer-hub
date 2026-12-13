@@ -75,6 +75,6 @@ export function scheduleIdleRoutePrefetch(): () => void {
     };
   }
 
-  const timer = window.setTimeout(runPrefetch, 1500);
-  return () => window.clearTimeout(timer);
+  const timer = globalThis.setTimeout(runPrefetch, 1500);
+  return () => globalThis.clearTimeout(timer);
 }
